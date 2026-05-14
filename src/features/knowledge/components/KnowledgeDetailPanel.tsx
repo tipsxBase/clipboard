@@ -49,6 +49,7 @@ import type { KnowledgeBacklink, KnowledgeItem, KnowledgeGroup } from '@/types';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import '@blocknote/mantine/style.css';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
@@ -70,7 +71,15 @@ function KnowledgeBlockEditor({
 }) {
   const isDark = useDarkMode();
   // Use default BlockNote configuration (includes built-in code block support)
-  const editor = useCreateBlockNote();
+  const editor = useCreateBlockNote({
+    uploadFile: async (file: File) => {
+      const buffer = await file.arrayBuffer();
+      const data = Array.from(new Uint8Array(buffer));
+      const ext = file.name.split('.').pop() ?? 'png';
+      const path: string = await invoke('upload_editor_image', { data, extension: ext });
+      return convertFileSrc(path);
+    },
+  });
 
   useEffect(() => {
     // If there is pending content from a raw→rich mode switch, apply it first

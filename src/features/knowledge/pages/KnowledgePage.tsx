@@ -313,7 +313,7 @@ export const KnowledgePage = forwardRef<
             style={{ width: aiPanelWidth }}
             className="flex flex-col shrink-0 border-l border-border/30 overflow-hidden bg-[var(--bg-elevated)]"
           >
-            <AiChatPanel attachedNote={kb.selectedItem} onClose={() => onToggleAiPanel?.()} />
+            <AiChatPanel onClose={() => onToggleAiPanel?.()} />
           </div>
         </>
       )}

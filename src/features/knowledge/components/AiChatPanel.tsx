@@ -1,20 +1,30 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
+import ReactMarkdown from 'react-markdown';
+import { invoke } from '@tauri-apps/api/core';
 import {
   Sparkles,
   X,
-  RotateCcw,
   Send,
   AlertCircle,
   Loader2,
   Bot,
   MessageSquare,
+  Plus,
+  ArrowLeft,
+  Trash2,
+  Clock,
+  BookmarkPlus,
+  Check,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useAiChat, type AiMessage, type AiChatMode } from '@/hooks/useAiChat';
+import {
+  useAiChat,
+  type AiMessage,
+  type ConversationRecord,
+} from '@/hooks/useAiChat';
 import type { KnowledgeItem } from '@/types';
 
 interface AiChatPanelProps {
-  attachedNote?: KnowledgeItem | null;
   onClose: () => void;
 }
 
@@ -30,21 +40,89 @@ ${note.content}
 Answer questions based on this note and the user's knowledge base. Be concise and helpful.`;
 }
 
+function formatRelativeTime(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
 function MessageBubble({ message }: { message: AiMessage }) {
   const isUser = message.role === 'user';
   return (
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
       <div
         className={cn(
-          'max-w-[85%] rounded-xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words',
+          'max-w-[88%] rounded-xl px-3 py-2 text-sm leading-relaxed',
           isUser
-            ? 'bg-primary text-primary-foreground'
+            ? 'bg-primary text-primary-foreground whitespace-pre-wrap wrap-break-word'
             : message.isError
               ? 'bg-destructive/10 text-destructive border border-destructive/20'
               : 'bg-muted text-foreground'
         )}
       >
-        {message.content}
+        {isUser ? (
+          message.content
+        ) : (
+          <ReactMarkdown
+            components={{
+              p: ({ children }) => <p className="mb-2 last:mb-0 wrap-break-word">{children}</p>,
+              ul: ({ children }) => (
+                <ul className="list-disc list-inside mb-2 space-y-0.5 pl-1">{children}</ul>
+              ),
+              ol: ({ children }) => (
+                <ol className="list-decimal list-inside mb-2 space-y-0.5 pl-1">{children}</ol>
+              ),
+              li: ({ children }) => <li className="text-sm">{children}</li>,
+              strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+              em: ({ children }) => <em className="italic">{children}</em>,
+              code: ({ className, children }) => {
+                const isBlock = Boolean(className?.startsWith('language-'));
+                if (isBlock) {
+                  return (
+                    <code className={cn('block font-mono text-xs', className)}>{children}</code>
+                  );
+                }
+                return (
+                  <code className="bg-black/10 dark:bg-white/10 rounded px-1 py-0.5 font-mono text-xs">
+                    {children}
+                  </code>
+                );
+              },
+              pre: ({ children }) => (
+                <pre className="bg-black/10 dark:bg-white/10 rounded-lg p-3 overflow-x-auto my-2 text-xs font-mono">
+                  {children}
+                </pre>
+              ),
+              blockquote: ({ children }) => (
+                <blockquote className="border-l-2 border-current/30 pl-3 italic my-2">
+                  {children}
+                </blockquote>
+              ),
+              h1: ({ children }) => <h1 className="text-base font-bold mb-2 mt-1">{children}</h1>,
+              h2: ({ children }) => <h2 className="text-sm font-bold mb-1.5 mt-1">{children}</h2>,
+              h3: ({ children }) => <h3 className="text-sm font-semibold mb-1 mt-1">{children}</h3>,
+              a: ({ href, children }) => (
+                <a
+                  href={href}
+                  className="underline underline-offset-2"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {children}
+                </a>
+              ),
+              hr: () => <hr className="my-3 border-current/20" />,
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
+        )}
         {message.isStreaming && !message.content && (
           <span className="inline-flex gap-1 mt-1">
             <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.3s]" />
@@ -60,19 +138,119 @@ function MessageBubble({ message }: { message: AiMessage }) {
   );
 }
 
-export function AiChatPanel({ attachedNote, onClose }: AiChatPanelProps) {
-  const { messages, isStreaming, cliStatus, mode, setMode, send, clear } = useAiChat();
+function ConversationList({
+  conversations,
+  onSelect,
+  onDelete,
+}: {
+  conversations: ConversationRecord[];
+  onSelect: (c: ConversationRecord) => void;
+  onDelete: (id: string) => void;
+}) {
+  if (conversations.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-2 text-center px-4">
+        <Clock className="size-6 text-muted-foreground/40" />
+        <p className="text-xs text-muted-foreground">No conversations yet</p>
+      </div>
+    );
+  }
+  return (
+    <div className="px-2 py-2 space-y-0.5">
+      {conversations.map((conv) => (
+        <div
+          key={conv.id}
+          className="group flex items-start gap-2 px-2 py-2.5 rounded-lg hover:bg-accent/50 cursor-pointer transition-colors"
+          onClick={() => onSelect(conv)}
+        >
+          <MessageSquare className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <div className="text-sm truncate leading-snug">{conv.title}</div>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              {formatRelativeTime(conv.updatedAt)} · {conv.messages.length} msg
+            </div>
+          </div>
+          <button
+            type="button"
+            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-all shrink-0 mt-0.5"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(conv.id);
+            }}
+            title="Delete conversation"
+          >
+            <Trash2 className="size-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function buildConversationMarkdown(messages: AiMessage[]): string {
+  lines.push('');
+  lines.push('---');
+  lines.push('');
+  for (const msg of messages) {
+    if (msg.isStreaming || msg.isError) continue;
+    if (msg.role === 'user') {
+      lines.push(`**我：** ${msg.content}`);
+    } else {
+      lines.push(`**Claude：**`);
+      lines.push('');
+      lines.push(msg.content);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function AiChatPanel({ onClose }: AiChatPanelProps) {
+  const {
+    messages,
+    isStreaming,
+    cliStatus,
+    send,
+    conversations,
+    loadConversation,
+    newConversation,
+    deleteConversation,
+  } = useAiChat();
   const [input, setInput] = useState('');
-  const [contextAttached, setContextAttached] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savedOk, setSavedOk] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Reset context attachment when note changes
-  useEffect(() => {
-    setContextAttached(true);
-  }, [attachedNote?.id]);
+  const inConversation = messages.length > 0;
 
-  // Auto-scroll to bottom on new messages
+  const handleSaveToKnowledge = useCallback(async () => {
+    if (saving || messages.length === 0) return;
+    setSaving(true);
+    try {
+      const title =
+        messages.find((m) => m.role === 'user')?.content.slice(0, 60) ?? 'AI 对话';
+      const content = buildConversationMarkdown(messages);
+      await invoke('create_knowledge_item', {
+        title,
+        summary: null,
+        content,
+        knowledgeGroupId: null,
+        sourceKind: 'ai_conversation',
+        status: 'active',
+        tags: ['ai-chat'],
+        sourceClipboardId: null,
+      });
+      setSavedOk(true);
+      setTimeout(() => setSavedOk(false), 2000);
+    } catch (e) {
+      console.error('Failed to save conversation:', e);
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, messages]);
+
+  // Reset context attachment when note changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
@@ -80,13 +258,9 @@ export function AiChatPanel({ attachedNote, onClose }: AiChatPanelProps) {
   const handleSend = useCallback(async () => {
     const text = input.trim();
     if (!text || isStreaming) return;
-
-    const systemPrompt =
-      contextAttached && attachedNote ? buildSystemPrompt(attachedNote) : undefined;
-
     setInput('');
-    await send(text, systemPrompt);
-  }, [input, isStreaming, contextAttached, attachedNote, send]);
+    await send(text);
+  }, [input, isStreaming, send]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -104,10 +278,12 @@ export function AiChatPanel({ attachedNote, onClose }: AiChatPanelProps) {
       <div className="flex flex-col h-full">
         <PanelHeader
           onClose={onClose}
-          onClear={clear}
-          hasMessages={messages.length > 0}
-          mode={mode}
-          onModeChange={setMode}
+          onBack={inConversation ? newConversation : undefined}
+          inConversation={inConversation}
+          onNew={newConversation}
+          onSave={handleSaveToKnowledge}
+          saving={saving}
+          savedOk={savedOk}
         />
         <div className="flex-1 flex flex-col items-center justify-center gap-3 px-5 text-center">
           <AlertCircle className="size-8 text-muted-foreground" />
@@ -129,66 +305,43 @@ export function AiChatPanel({ attachedNote, onClose }: AiChatPanelProps) {
     <div className="flex flex-col h-full">
       <PanelHeader
         onClose={onClose}
-        onClear={clear}
-        hasMessages={messages.length > 0}
-        mode={mode}
-        onModeChange={setMode}
+        onBack={inConversation ? newConversation : undefined}
+        inConversation={inConversation}
+        onNew={newConversation}
+        onSave={handleSaveToKnowledge}
+        saving={saving}
+        savedOk={savedOk}
       />
 
-      {/* Context chip – chat mode only */}
-      {mode === 'chat' && attachedNote && contextAttached && (
-        <div className="flex items-center gap-1.5 px-3 py-1.5 border-b bg-muted/30 shrink-0">
-          <Sparkles className="size-3 text-primary shrink-0" />
-          <span className="text-xs text-muted-foreground truncate flex-1 min-w-0">
-            {attachedNote.title}
-          </span>
-          <button
-            type="button"
-            className="p-0.5 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors shrink-0"
-            onClick={() => setContextAttached(false)}
-            title="Remove context"
-          >
-            <X className="size-3" />
-          </button>
+      {/* Conversation history list */}
+      {!inConversation && (
+        <div className="flex-1 overflow-y-auto min-h-0">
+          <ConversationList
+            conversations={conversations}
+            onSelect={loadConversation}
+            onDelete={deleteConversation}
+          />
         </div>
       )}
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 min-h-0">
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full gap-2 text-center">
-            {mode === 'agent' ? (
-              <Bot className="size-6 text-muted-foreground/50" />
-            ) : (
-              <Sparkles className="size-6 text-muted-foreground/50" />
-            )}
-            <p className="text-xs text-muted-foreground">
-              {mode === 'agent'
-                ? 'Agent mode: Claude can search your knowledge base'
-                : attachedNote
-                  ? `Ask anything about "${attachedNote.title}"`
-                  : 'Ask Claude anything'}
-            </p>
-          </div>
-        )}
-        {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
-        ))}
-        <div ref={messagesEndRef} />
-      </div>
+      {inConversation && (
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 min-h-0">
+          {messages.map((msg) => (
+            <MessageBubble key={msg.id} message={msg} />
+          ))}
+          <div ref={messagesEndRef} />
+        </div>
+      )}
 
       {/* Input area */}
       <div className="shrink-0 border-t px-3 py-2">
         <div className="flex items-end gap-2">
           <textarea
             ref={textareaRef}
-            className="flex-1 min-h-[36px] max-h-[120px] resize-none text-sm bg-transparent outline-none placeholder:text-muted-foreground leading-relaxed py-1.5"
+            className="flex-1 min-h-9 max-h-30 resize-none text-sm bg-transparent outline-none placeholder:text-muted-foreground leading-relaxed py-1.5"
             placeholder={
-              isStreaming
-                ? 'Claude is thinking…'
-                : mode === 'agent'
-                  ? 'Ask Claude to search your notes…'
-                  : 'Message Claude…'
+              isStreaming ? 'Claude is thinking…' : 'Ask Claude about your knowledge base…'
             }
             value={input}
             disabled={isStreaming}
@@ -223,67 +376,75 @@ export function AiChatPanel({ attachedNote, onClose }: AiChatPanelProps) {
     </div>
   );
 }
-
 function PanelHeader({
   onClose,
-  onClear,
-  hasMessages,
-  mode,
-  onModeChange,
+  onBack,
+  inConversation,
+  onNew,
+  onSave,
+  saving,
+  savedOk,
 }: {
   onClose: () => void;
-  onClear: () => void;
-  hasMessages: boolean;
-  mode: AiChatMode;
-  onModeChange: (m: AiChatMode) => void;
+  onBack?: () => void;
+  inConversation: boolean;
+  onNew: () => void;
+  onSave: () => void;
+  saving: boolean;
+  savedOk: boolean;
 }) {
   return (
     <div className="flex items-center gap-2 px-3 h-9 border-b shrink-0">
-      <Sparkles className="size-3.5 text-primary shrink-0" />
-      <span className="text-sm font-medium flex-1">AI Assistant</span>
-
-      {/* Mode toggle */}
-      <div className="flex items-center rounded-md border overflow-hidden text-xs">
+      {inConversation ? (
         <button
           type="button"
-          title="Chat mode: single-note context"
-          className={cn(
-            'flex items-center gap-1 px-2 py-0.5 transition-colors',
-            mode === 'chat'
-              ? 'bg-primary text-primary-foreground'
-              : 'text-muted-foreground hover:bg-accent/50'
-          )}
-          onClick={() => onModeChange('chat')}
+          className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors shrink-0"
+          onClick={onBack}
+          title="Back to conversations"
         >
-          <MessageSquare className="size-3" />
-          Chat
+          <ArrowLeft className="size-3.5" />
         </button>
-        <button
-          type="button"
-          title="Agent mode: Claude can search your full knowledge base"
-          className={cn(
-            'flex items-center gap-1 px-2 py-0.5 transition-colors',
-            mode === 'agent'
-              ? 'bg-primary text-primary-foreground'
-              : 'text-muted-foreground hover:bg-accent/50'
-          )}
-          onClick={() => onModeChange('agent')}
-        >
-          <Bot className="size-3" />
-          Agent
-        </button>
-      </div>
+      ) : (
+        <Bot className="size-3.5 text-primary shrink-0" />
+      )}
+      <span className="text-sm font-medium flex-1">
+        {inConversation ? 'AI Assistant' : 'Conversations'}
+      </span>
 
-      {hasMessages && (
+      {/* New conversation button – visible when viewing history */}
+      {!inConversation && (
         <button
           type="button"
           className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors"
-          onClick={onClear}
-          title="Clear conversation"
+          onClick={onNew}
+          title="New conversation"
         >
-          <RotateCcw className="size-3.5" />
+          <Plus className="size-3.5" />
         </button>
       )}
+
+      {/* Save to knowledge base – visible when in conversation */}
+      {inConversation && (
+        <button
+          type="button"
+          className={cn(
+            'p-1 rounded transition-colors',
+            savedOk
+              ? 'text-green-500'
+              : 'hover:bg-accent/50 text-muted-foreground hover:text-foreground'
+          )}
+          onClick={onSave}
+          disabled={saving || savedOk}
+          title="Save conversation to knowledge base"
+        >
+          {savedOk ? (
+            <Check className="size-3.5" />
+          ) : (
+            <BookmarkPlus className="size-3.5" />
+          )}
+        </button>
+      )}
+
       <button
         type="button"
         className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors"

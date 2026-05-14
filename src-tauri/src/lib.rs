@@ -474,6 +474,7 @@ pub fn run() {
             stream_claude_chat,
             get_mcp_server_info,
             stream_claude_chat_agent,
+            upload_editor_image,
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {

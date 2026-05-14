@@ -14,6 +14,7 @@ use crate::models::{
 use crate::ocr::recognize_text;
 use crate::rules::Rule;
 use crate::state::AppState;
+use crate::storage_paths::StoragePaths;
 use crate::tray::{update_pause_menu_item, update_tray_menu};
 use crate::utils::{classify_content, write_to_clipboard};
 
@@ -1328,4 +1329,40 @@ pub async fn stream_claude_chat_agent(
     .map_err(|e| format!("Task join error: {e}"))??;
 
     Ok(session_id)
+}
+
+/// Save raw image bytes from the editor (e.g. pasted image) to
+/// `~/.clipboard-manager/images/` and return the absolute file path.
+/// The caller should use Tauri's `convertFileSrc()` to get a displayable URL.
+#[tauri::command]
+pub fn upload_editor_image(data: Vec<u8>, extension: String) -> Result<String, String> {
+    use rand::Rng;
+
+    let paths = StoragePaths::new();
+    let images_dir = paths.images_dir();
+    std::fs::create_dir_all(&images_dir)
+        .map_err(|e| format!("Failed to create images dir: {e}"))?;
+
+    // Validate / normalise extension
+    let ext = {
+        let e = extension.trim_start_matches('.').to_lowercase();
+        if ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&e.as_str()) {
+            e
+        } else {
+            "png".to_string()
+        }
+    };
+
+    // Unique filename: timestamp_ms + random u32
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let rng: u32 = rand::rng().random();
+    let filename = format!("editor_{ts}_{rng:08x}.{ext}");
+    let file_path = images_dir.join(&filename);
+
+    std::fs::write(&file_path, &data).map_err(|e| format!("Failed to write image file: {e}"))?;
+
+    Ok(file_path.to_string_lossy().to_string())
 }
