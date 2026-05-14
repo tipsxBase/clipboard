@@ -120,6 +120,24 @@ export interface KnowledgeBacklink {
   knowledge_group_id?: number;
 }
 
+export interface AiConversation {
+  id: number;
+  title: string;
+  session_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiChatMessage {
+  id: number;
+  conversation_id: number;
+  role: string;
+  content: string;
+  is_error: boolean;
+  sort_order: number;
+  created_at: string;
+}
+
 // ==================== 截图工作流状态 ====================
 
 /**

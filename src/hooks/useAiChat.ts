@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { AiConversation, AiChatMessage } from '../types';
 
 export interface AiMessage {
   id: string;
@@ -17,11 +18,6 @@ interface ClaudeStreamEvent {
   message?: string;
 }
 
-interface ClaudeCliStatus {
-  installed: boolean;
-  version: string | null;
-}
-
 interface McpServerInfo {
   port: number;
   server_path: string;
@@ -29,55 +25,30 @@ interface McpServerInfo {
 
 export type AiChatMode = 'agent';
 
-export interface ConversationRecord {
-  id: string;
-  title: string;
-  messages: AiMessage[];
-  sessionId: string | null;
-  updatedAt: number;
-}
-
-const CONVERSATIONS_KEY = 'clipboard_ai_conversations';
-const MAX_CONVERSATIONS = 50;
-
-function loadConversations(): ConversationRecord[] {
-  try {
-    const raw = localStorage.getItem(CONVERSATIONS_KEY);
-    return raw ? (JSON.parse(raw) as ConversationRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function persistConversations(list: ConversationRecord[]): void {
-  try {
-    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(list.slice(0, MAX_CONVERSATIONS)));
-  } catch {}
-}
-
 export function useAiChat() {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [cliStatus, setCliStatus] = useState<ClaudeCliStatus | null>(null);
-  const [conversations, setConversations] = useState<ConversationRecord[]>(() =>
-    loadConversations()
-  );
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<AiConversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
 
   const unlistenRef = useRef<UnlistenFn | null>(null);
   const streamingMsgIdRef = useRef<string | null>(null);
-  // Lazily cached MCP server info – fetched once and reused
   const mcpInfoRef = useRef<McpServerInfo | null>(null);
-  // Mutable ref so send() closure always sees current value
-  const activeConvIdRef = useRef<string | null>(null);
+  const activeConvIdRef = useRef<number | null>(null);
 
-  // Check claude CLI on mount
-  useEffect(() => {
-    invoke<ClaudeCliStatus>('check_claude_cli')
-      .then(setCliStatus)
-      .catch(() => setCliStatus({ installed: false, version: null }));
+  const refreshConversations = useCallback(async () => {
+    try {
+      const list = await invoke<AiConversation[]>('list_ai_conversations', { limit: 100 });
+      setConversations(list);
+    } catch (e) {
+      console.error('Failed to load AI conversations:', e);
+    }
   }, []);
+
+  useEffect(() => {
+    refreshConversations();
+  }, [refreshConversations]);
 
   /** Fetch MCP server info once and cache it. */
   const ensureMcpInfo = useCallback(async (): Promise<McpServerInfo> => {
@@ -88,17 +59,30 @@ export function useAiChat() {
   }, []);
 
   /** Restore a past conversation from history. */
-  const loadConversation = useCallback((conv: ConversationRecord) => {
+  const loadConversation = useCallback(async (conv: AiConversation) => {
     if (unlistenRef.current) {
       unlistenRef.current();
       unlistenRef.current = null;
     }
-    activeConvIdRef.current = conv.id;
-    setActiveConversationId(conv.id);
-    setMessages(conv.messages);
-    setSessionId(conv.sessionId);
-    setIsStreaming(false);
-    streamingMsgIdRef.current = null;
+    try {
+      const dbMessages = await invoke<AiChatMessage[]>('get_ai_messages', {
+        conversationId: conv.id,
+      });
+      const uiMessages: AiMessage[] = dbMessages.map((m) => ({
+        id: String(m.id),
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+        isError: m.is_error,
+      }));
+      activeConvIdRef.current = conv.id;
+      setActiveConversationId(conv.id);
+      setMessages(uiMessages);
+      setSessionId(conv.session_id);
+      setIsStreaming(false);
+      streamingMsgIdRef.current = null;
+    } catch (e) {
+      console.error('Failed to load conversation messages:', e);
+    }
   }, []);
 
   /** Start a brand-new conversation (go back to history list). */
@@ -116,49 +100,35 @@ export function useAiChat() {
   }, []);
 
   /** Delete a conversation from history. */
-  const deleteConversation = useCallback((id: string) => {
-    setConversations((prev) => {
-      const updated = prev.filter((c) => c.id !== id);
-      persistConversations(updated);
-      return updated;
-    });
-    if (activeConvIdRef.current === id) {
-      activeConvIdRef.current = null;
-      setActiveConversationId(null);
-      setMessages([]);
-      setSessionId(null);
-    }
-  }, []);
-
-  // Auto-save current conversation whenever streaming stops and we have messages
-  useEffect(() => {
-    if (isStreaming || messages.length === 0 || !activeConvIdRef.current) return;
-    const convId = activeConvIdRef.current;
-    const title = messages.find((m) => m.role === 'user')?.content.slice(0, 60) ?? 'Conversation';
-    const record: ConversationRecord = {
-      id: convId,
-      title,
-      messages: messages.filter((m) => !m.isStreaming),
-      sessionId,
-      updatedAt: Date.now(),
-    };
-    setConversations((prev) => {
-      const idx = prev.findIndex((c) => c.id === convId);
-      const updated = idx >= 0 ? prev.map((c, i) => (i === idx ? record : c)) : [record, ...prev];
-      persistConversations(updated);
-      return updated;
-    });
-  }, [isStreaming, messages, sessionId]);
+  const deleteConversation = useCallback(
+    async (id: number) => {
+      try {
+        await invoke('delete_ai_conversation', { id });
+        if (activeConvIdRef.current === id) {
+          activeConvIdRef.current = null;
+          setActiveConversationId(null);
+          setMessages([]);
+          setSessionId(null);
+        }
+        await refreshConversations();
+      } catch (e) {
+        console.error('Failed to delete conversation:', e);
+      }
+    },
+    [refreshConversations]
+  );
 
   const send = useCallback(
     async (text: string) => {
       if (!text.trim() || isStreaming) return;
 
-      // Ensure we have an active conversation ID
-      if (!activeConvIdRef.current) {
-        const newId = crypto.randomUUID();
-        activeConvIdRef.current = newId;
-        setActiveConversationId(newId);
+      // Create a new conversation in SQLite if needed
+      let convId = activeConvIdRef.current;
+      if (convId === null) {
+        const title = text.slice(0, 60);
+        convId = await invoke<number>('create_ai_conversation', { title });
+        activeConvIdRef.current = convId;
+        setActiveConversationId(convId);
       }
 
       const userMsgId = crypto.randomUUID();
@@ -172,17 +142,31 @@ export function useAiChat() {
       ]);
       setIsStreaming(true);
 
-      // Listen for streaming events before invoking
+      // Persist user message immediately
+      invoke('append_ai_message', {
+        conversationId: convId,
+        role: 'user',
+        content: text,
+        isError: false,
+      }).catch((e) => console.error('Failed to save user message:', e));
+
       let capturedSessionId = sessionId;
+      let finalContent = '';
+      const currentConvId = convId;
 
       const unlisten = await listen<ClaudeStreamEvent>('claude-stream', (event) => {
         const payload = event.payload;
 
         if (payload.kind === 'Init' && payload.session_id) {
           capturedSessionId = payload.session_id;
+          invoke('update_ai_conversation_session', {
+            id: currentConvId,
+            sessionId: payload.session_id,
+          }).catch((e) => console.error('Failed to update session id:', e));
         }
 
         if (payload.kind === 'TextDelta' && payload.text) {
+          finalContent += payload.text;
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMsgId ? { ...m, content: m.content + payload.text! } : m
@@ -191,19 +175,23 @@ export function useAiChat() {
         }
 
         if (payload.kind === 'Error') {
+          const errMsg = payload.message ?? 'Unknown error';
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMsgId
-                ? {
-                    ...m,
-                    content: payload.message ?? 'Unknown error',
-                    isStreaming: false,
-                    isError: true,
-                  }
+                ? { ...m, content: errMsg, isStreaming: false, isError: true }
                 : m
             )
           );
           setIsStreaming(false);
+          invoke('append_ai_message', {
+            conversationId: currentConvId,
+            role: 'assistant',
+            content: errMsg,
+            isError: true,
+          })
+            .then(() => refreshConversations())
+            .catch((e) => console.error('Failed to save error message:', e));
           unlisten();
         }
 
@@ -213,6 +201,14 @@ export function useAiChat() {
           );
           setIsStreaming(false);
           setSessionId(capturedSessionId);
+          invoke('append_ai_message', {
+            conversationId: currentConvId,
+            role: 'assistant',
+            content: finalContent,
+            isError: false,
+          })
+            .then(() => refreshConversations())
+            .catch((e) => console.error('Failed to save assistant message:', e));
           unlisten();
         }
       });
@@ -245,14 +241,13 @@ export function useAiChat() {
         unlisten();
       }
     },
-    [isStreaming, sessionId, ensureMcpInfo]
+    [isStreaming, sessionId, ensureMcpInfo, refreshConversations]
   );
 
   return {
     messages,
     isStreaming,
     sessionId,
-    cliStatus,
     send,
     clear: newConversation,
     conversations,

@@ -47,6 +47,11 @@ pub fn run() {
     let crypto = Arc::new(Crypto::new(&key_path));
     let db = Arc::new(Database::new(&db_path, crypto).expect("Failed to initialize database"));
 
+    // Clear session IDs from previous run so resumed sessions won't be attempted
+    if let Err(e) = db.clear_session_ids() {
+        log::warn!("Failed to clear AI session IDs on startup: {}", e);
+    }
+
     // Load config from database
     let config = AppConfig::from_db(&db);
     let rules_engine = Arc::new(rules::RulesEngine::new(db.clone()));
@@ -475,6 +480,12 @@ pub fn run() {
             get_mcp_server_info,
             stream_claude_chat_agent,
             upload_editor_image,
+            create_ai_conversation,
+            update_ai_conversation_session,
+            append_ai_message,
+            list_ai_conversations,
+            get_ai_messages,
+            delete_ai_conversation,
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {

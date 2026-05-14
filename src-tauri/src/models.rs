@@ -318,3 +318,23 @@ pub struct CaptureResult {
     pub height: u32,
     pub scale_factor: f64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiConversation {
+    pub id: i64,
+    pub title: String,
+    pub session_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiChatMessage {
+    pub id: i64,
+    pub conversation_id: i64,
+    pub role: String,
+    pub content: String,
+    pub is_error: bool,
+    pub sort_order: i64,
+    pub created_at: String,
+}

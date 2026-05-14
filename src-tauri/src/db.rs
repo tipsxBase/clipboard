@@ -331,6 +331,7 @@ impl Database {
         tx.commit()?;
         Self::ensure_collection_schema(&conn)?;
         Self::ensure_knowledge_schema(&conn)?;
+        Self::ensure_ai_schema(&conn)?;
 
         // Add REGEXP function for search
         conn.create_scalar_function(
@@ -1520,6 +1521,144 @@ impl Database {
     pub fn delete_rule(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM rules WHERE id = ?", params![id])?;
+        Ok(())
+    }
+
+    // ==================== Config Operations ====================
+
+    // ==================== AI Schema ====================
+
+    fn ensure_ai_schema(conn: &Connection) -> Result<()> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ai_conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                session_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ai_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                is_error INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ai_messages_conv ON ai_messages (conversation_id, sort_order)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ai_conversations_updated ON ai_conversations (updated_at DESC)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    // ==================== AI Conversation Operations ====================
+
+    pub fn create_conversation(&self, title: &str) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO ai_conversations (title, session_id, created_at, updated_at) VALUES (?, NULL, ?, ?)",
+            params![title, now, now],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn update_conversation_session(&self, id: i64, session_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?",
+            params![session_id, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn append_message(
+        &self,
+        conversation_id: i64,
+        role: &str,
+        content: &str,
+        is_error: bool,
+    ) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let max_order: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) FROM ai_messages WHERE conversation_id = ?",
+                params![conversation_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(-1);
+        let sort_order = max_order + 1;
+        conn.execute(
+            "INSERT INTO ai_messages (conversation_id, role, content, is_error, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            params![conversation_id, role, content, is_error as i64, sort_order, now],
+        )?;
+        let msg_id = conn.last_insert_rowid();
+        conn.execute(
+            "UPDATE ai_conversations SET updated_at = ? WHERE id = ?",
+            params![now, conversation_id],
+        )?;
+        Ok(msg_id)
+    }
+
+    pub fn list_conversations(&self, limit: usize) -> Result<Vec<crate::models::AiConversation>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, session_id, created_at, updated_at FROM ai_conversations ORDER BY updated_at DESC LIMIT ?",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(crate::models::AiConversation {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                session_id: row.get(2)?,
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+    }
+
+    pub fn get_messages(&self, conversation_id: i64) -> Result<Vec<crate::models::AiChatMessage>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, conversation_id, role, content, is_error, sort_order, created_at FROM ai_messages WHERE conversation_id = ? ORDER BY sort_order ASC",
+        )?;
+        let rows = stmt.query_map(params![conversation_id], |row| {
+            Ok(crate::models::AiChatMessage {
+                id: row.get(0)?,
+                conversation_id: row.get(1)?,
+                role: row.get(2)?,
+                content: row.get(3)?,
+                is_error: row.get::<_, i64>(4)? != 0,
+                sort_order: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+    }
+
+    pub fn delete_conversation(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM ai_conversations WHERE id = ?", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear_session_ids(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE ai_conversations SET session_id = NULL", [])?;
         Ok(())
     }
 

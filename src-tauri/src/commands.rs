@@ -1366,3 +1366,66 @@ pub fn upload_editor_image(data: Vec<u8>, extension: String) -> Result<String, S
 
     Ok(file_path.to_string_lossy().to_string())
 }
+
+// ==================== AI Conversation Commands ====================
+
+#[tauri::command]
+pub fn create_ai_conversation(state: tauri::State<AppState>, title: String) -> Result<i64, String> {
+    state
+        .db
+        .create_conversation(&title)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_ai_conversation_session(
+    state: tauri::State<AppState>,
+    id: i64,
+    session_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .update_conversation_session(id, &session_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn append_ai_message(
+    state: tauri::State<AppState>,
+    conversation_id: i64,
+    role: String,
+    content: String,
+    is_error: bool,
+) -> Result<i64, String> {
+    state
+        .db
+        .append_message(conversation_id, &role, &content, is_error)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_ai_conversations(
+    state: tauri::State<AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::models::AiConversation>, String> {
+    state
+        .db
+        .list_conversations(limit.unwrap_or(100))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_ai_messages(
+    state: tauri::State<AppState>,
+    conversation_id: i64,
+) -> Result<Vec<crate::models::AiChatMessage>, String> {
+    state
+        .db
+        .get_messages(conversation_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_ai_conversation(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
+    state.db.delete_conversation(id).map_err(|e| e.to_string())
+}

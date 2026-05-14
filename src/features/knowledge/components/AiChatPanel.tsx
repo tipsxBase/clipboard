@@ -2,10 +2,8 @@ import { useRef, useEffect, useState, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { invoke } from '@tauri-apps/api/core';
 import {
-  Sparkles,
   X,
   Send,
-  AlertCircle,
   Loader2,
   Bot,
   MessageSquare,
@@ -20,27 +18,15 @@ import { cn } from '@/lib/utils';
 import {
   useAiChat,
   type AiMessage,
-  type ConversationRecord,
 } from '@/hooks/useAiChat';
-import type { KnowledgeItem } from '@/types';
+import type { AiConversation } from '@/types';
 
 interface AiChatPanelProps {
   onClose: () => void;
 }
 
-function buildSystemPrompt(note: KnowledgeItem): string {
-  return `You are a helpful assistant for a personal knowledge base app.
-The user is currently viewing the following note:
-
-Title: ${note.title}
-${note.tags.length > 0 ? `Tags: ${note.tags.join(', ')}` : ''}
-Content:
-${note.content}
-
-Answer questions based on this note and the user's knowledge base. Be concise and helpful.`;
-}
-
-function formatRelativeTime(ts: number): string {
+function formatRelativeTime(isoStr: string): string {
+  const ts = new Date(isoStr).getTime();
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
@@ -143,9 +129,9 @@ function ConversationList({
   onSelect,
   onDelete,
 }: {
-  conversations: ConversationRecord[];
-  onSelect: (c: ConversationRecord) => void;
-  onDelete: (id: string) => void;
+  conversations: AiConversation[];
+  onSelect: (c: AiConversation) => void;
+  onDelete: (id: number) => void;
 }) {
   if (conversations.length === 0) {
     return (
@@ -167,7 +153,7 @@ function ConversationList({
           <div className="flex-1 min-w-0">
             <div className="text-sm truncate leading-snug">{conv.title}</div>
             <div className="text-xs text-muted-foreground mt-0.5">
-              {formatRelativeTime(conv.updatedAt)} · {conv.messages.length} msg
+              {formatRelativeTime(conv.updated_at)}
             </div>
           </div>
           <button
@@ -188,7 +174,7 @@ function ConversationList({
 }
 
 function buildConversationMarkdown(messages: AiMessage[]): string {
-  lines.push('');
+  const lines: string[] = [];
   lines.push('---');
   lines.push('');
   for (const msg of messages) {
@@ -209,7 +195,6 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
   const {
     messages,
     isStreaming,
-    cliStatus,
     send,
     conversations,
     loadConversation,
@@ -271,35 +256,6 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
     },
     [handleSend]
   );
-
-  // Not installed state
-  if (cliStatus && !cliStatus.installed) {
-    return (
-      <div className="flex flex-col h-full">
-        <PanelHeader
-          onClose={onClose}
-          onBack={inConversation ? newConversation : undefined}
-          inConversation={inConversation}
-          onNew={newConversation}
-          onSave={handleSaveToKnowledge}
-          saving={saving}
-          savedOk={savedOk}
-        />
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-5 text-center">
-          <AlertCircle className="size-8 text-muted-foreground" />
-          <div>
-            <p className="text-sm font-medium mb-1">Claude CLI not installed</p>
-            <p className="text-xs text-muted-foreground mb-3">
-              Install Claude Code to use AI features
-            </p>
-            <code className="text-xs bg-muted px-2 py-1 rounded font-mono">
-              brew install --cask claude-code
-            </code>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col h-full">
