@@ -1,4 +1,4 @@
-mod claude_cli;
+mod agent;
 mod commands;
 mod crypto;
 mod db;
@@ -475,10 +475,7 @@ pub fn run() {
             set_recording_screenshot_shortcut,
             restart_app,
             get_app_version,
-            check_claude_cli,
-            stream_claude_chat,
-            get_mcp_server_info,
-            stream_claude_chat_agent,
+            stream_agent_chat,
             upload_editor_image,
             create_ai_conversation,
             update_ai_conversation_session,

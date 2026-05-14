@@ -691,6 +691,8 @@ pub fn save_config(
     screenshot_format: String,
     screenshot_quality: u8,
     screenshot_save_action: String,
+    anthropic_api_key: Option<String>,
+    ai_model: Option<String>,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
     let (old_shortcut, old_screenshot_shortcut) = {
@@ -715,6 +717,8 @@ pub fn save_config(
         screenshot_format: screenshot_format.clone(),
         screenshot_quality,
         screenshot_save_action: screenshot_save_action.clone(),
+        anthropic_api_key: anthropic_api_key.unwrap_or_default(),
+        ai_model: ai_model.unwrap_or_else(|| "claude-opus-4-5".to_string()),
     };
 
     // Save to database
@@ -1269,66 +1273,23 @@ pub fn get_app_version() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// AI / Claude CLI commands
+// Native Agent Chat command
 // ---------------------------------------------------------------------------
 
+/// Stream an AI agent chat session using the Anthropic API directly.
+/// Events are emitted as `claude-stream` Tauri events.
 #[tauri::command]
-pub fn check_claude_cli() -> crate::claude_cli::ClaudeCliStatus {
-    crate::claude_cli::check_claude_cli()
-}
-
-#[tauri::command]
-pub async fn stream_claude_chat(
+pub async fn stream_agent_chat(
     app: tauri::AppHandle,
-    request: crate::claude_cli::ChatStreamRequest,
-) -> Result<String, String> {
-    let session_id = tokio::task::spawn_blocking(move || {
-        crate::claude_cli::run_chat_stream(request, |event| {
-            let _ = app.emit("claude-stream", &event);
-        })
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))??;
-
-    Ok(session_id)
-}
-
-/// Returns the MCP HTTP bridge port and the resolved path to `mcp-server/index.js`.
-#[tauri::command]
-pub fn get_mcp_server_info(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<serde_json::Value, String> {
-    let port = *state.mcp_port.lock().unwrap();
-    let server_path = app
-        .path()
-        .resource_dir()
-        .map_err(|e| e.to_string())?
-        .join("mcp-server")
-        .join("index.js");
-
-    Ok(serde_json::json!({
-        "port": port,
-        "server_path": server_path.to_string_lossy()
-    }))
-}
-
-/// Agent-mode chat: claude with MCP knowledge-base tools, streams same `claude-stream` events.
-#[tauri::command]
-pub async fn stream_claude_chat_agent(
-    app: tauri::AppHandle,
-    request: crate::claude_cli::AgentStreamRequest,
-) -> Result<String, String> {
+    state: tauri::State<'_, AppState>,
+    request: crate::agent::AgentStreamRequest,
+) -> Result<(), String> {
+    let db = state.db.clone();
     let handle = app.clone();
-    let session_id = tokio::task::spawn_blocking(move || {
-        crate::claude_cli::run_agent_stream(request, |event| {
-            let _ = handle.emit("claude-stream", &event);
-        })
+    crate::agent::run_agent_stream(request, db, move |event| {
+        let _ = handle.emit("claude-stream", &event);
     })
     .await
-    .map_err(|e| format!("Task join error: {e}"))??;
-
-    Ok(session_id)
 }
 
 /// Save raw image bytes from the editor (e.g. pasted image) to

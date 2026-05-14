@@ -166,6 +166,12 @@ pub struct AppConfig {
     // 截图确认后的默认动作: "clipboard" | "file" | "both"
     #[serde(default = "default_screenshot_action")]
     pub screenshot_save_action: String,
+    // Anthropic API key for native agent
+    #[serde(default)]
+    pub anthropic_api_key: String,
+    // AI model to use (e.g., "claude-opus-4-5")
+    #[serde(default = "default_ai_model")]
+    pub ai_model: String,
 }
 
 fn default_screenshot_shortcut() -> String {
@@ -182,6 +188,10 @@ fn default_screenshot_quality() -> u8 {
 
 fn default_screenshot_action() -> String {
     "clipboard".to_string()
+}
+
+fn default_ai_model() -> String {
+    "claude-opus-4-5".to_string()
 }
 
 fn default_language() -> String {
@@ -206,6 +216,8 @@ impl Default for AppConfig {
             screenshot_format: "png".to_string(),
             screenshot_quality: 90,
             screenshot_save_action: "clipboard".to_string(),
+            anthropic_api_key: String::new(),
+            ai_model: "claude-opus-4-5".to_string(),
         }
     }
 }
@@ -260,6 +272,14 @@ impl AppConfig {
                 .get("screenshot_save_action")
                 .cloned()
                 .unwrap_or_else(|| "clipboard".to_string()),
+            anthropic_api_key: config_values
+                .get("anthropic_api_key")
+                .cloned()
+                .unwrap_or_default(),
+            ai_model: config_values
+                .get("ai_model")
+                .cloned()
+                .unwrap_or_else(|| "claude-opus-4-5".to_string()),
         }
     }
 
@@ -277,6 +297,8 @@ impl AppConfig {
             "screenshot_format": self.screenshot_format,
             "screenshot_quality": self.screenshot_quality.to_string(),
             "screenshot_save_action": self.screenshot_save_action,
+            "anthropic_api_key": self.anthropic_api_key,
+            "ai_model": self.ai_model,
         });
 
         if let serde_json::Value::Object(map) = config_values {

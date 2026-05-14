@@ -59,6 +59,8 @@ export interface AppConfig {
   screenshot_format?: 'png' | 'jpeg' | 'webp';
   screenshot_quality?: number;
   screenshot_save_action?: 'clipboard' | 'file' | 'both';
+  anthropic_api_key?: string;
+  ai_model?: string;
 }
 
 export interface CaptureResult {

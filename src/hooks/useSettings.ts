@@ -47,6 +47,8 @@ export function useSettings() {
   const [tempScreenshotSaveAction, setTempScreenshotSaveAction] = useState<
     'clipboard' | 'file' | 'both'
   >('clipboard');
+  const [tempApiKey, setTempApiKey] = useState('');
+  const [tempAiModel, setTempAiModel] = useState('claude-opus-4-5');
   const [isRecording, setIsRecording] = useState(false);
   const [isRecordingScreenshotShortcut, setIsRecordingScreenshotShortcut] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -103,6 +105,8 @@ export function useSettings() {
     setTempScreenshotSaveAction(
       (nextConfig.screenshot_save_action as 'clipboard' | 'file' | 'both') || 'clipboard'
     );
+    setTempApiKey(nextConfig.anthropic_api_key ?? '');
+    setTempAiModel(nextConfig.ai_model ?? 'claude-opus-4-5');
   }, []);
 
   const loadConfig = useCallback(async () => {
@@ -132,6 +136,8 @@ export function useSettings() {
         screenshotFormat: tempScreenshotFormat,
         screenshotQuality: tempScreenshotQuality,
         screenshotSaveAction: tempScreenshotSaveAction,
+        anthropicApiKey: tempApiKey || null,
+        aiModel: tempAiModel || null,
       });
       await loadConfig();
       setShowSettings(false);
@@ -260,6 +266,10 @@ export function useSettings() {
     setTempScreenshotQuality,
     tempScreenshotSaveAction,
     setTempScreenshotSaveAction,
+    tempApiKey,
+    setTempApiKey,
+    tempAiModel,
+    setTempAiModel,
     loadConfig,
     saveConfig,
     openSettings,

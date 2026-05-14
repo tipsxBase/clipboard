@@ -13,13 +13,11 @@ import {
   Clock,
   BookmarkPlus,
   Check,
+  Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import {
-  useAiChat,
-  type AiMessage,
-} from '@/hooks/useAiChat';
-import type { AiConversation } from '@/types';
+import { useAiChat, type AiMessage } from '@/hooks/useAiChat';
+import type { AiConversation, AppConfig } from '@/types';
 
 interface AiChatPanelProps {
   onClose: () => void;
@@ -109,12 +107,20 @@ function MessageBubble({ message }: { message: AiMessage }) {
             {message.content}
           </ReactMarkdown>
         )}
-        {message.isStreaming && !message.content && (
+        {message.isStreaming && !message.content && !message.toolUse && (
           <span className="inline-flex gap-1 mt-1">
             <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.3s]" />
             <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.15s]" />
             <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce" />
           </span>
+        )}
+        {message.toolUse && (
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1 italic">
+            <Search className="size-3 shrink-0" />
+            {message.toolUse.status === 'running'
+              ? `Searching (${message.toolUse.name.replace(/_/g, ' ')})…`
+              : message.toolUse.summary ?? 'Done'}
+          </div>
         )}
         {message.isStreaming && message.content && (
           <span className="inline-block w-0.5 h-3.5 bg-current ml-0.5 animate-pulse align-text-bottom" />
@@ -206,6 +212,14 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
   const [savedOk, setSavedOk] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const configRef = useRef<AppConfig>({ shortcut: '', max_history_size: 20, language: 'auto', theme: 'auto' });
+
+  // Load config once
+  useEffect(() => {
+    invoke<AppConfig>('get_config')
+      .then((c) => { configRef.current = c; })
+      .catch(console.error);
+  }, []);
 
   const inConversation = messages.length > 0;
 
@@ -213,8 +227,7 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
     if (saving || messages.length === 0) return;
     setSaving(true);
     try {
-      const title =
-        messages.find((m) => m.role === 'user')?.content.slice(0, 60) ?? 'AI 对话';
+      const title = messages.find((m) => m.role === 'user')?.content.slice(0, 60) ?? 'AI 对话';
       const content = buildConversationMarkdown(messages);
       await invoke('create_knowledge_item', {
         title,
@@ -244,8 +257,12 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
     const text = input.trim();
     if (!text || isStreaming) return;
     setInput('');
-    await send(text);
-  }, [input, isStreaming, send]);
+    // Re-fetch config to pick up latest API key from settings
+    try {
+      configRef.current = await invoke<AppConfig>('get_config');
+    } catch { /* use cached */ }
+    await send(text, configRef.current, messages);
+  }, [input, isStreaming, send, messages]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -393,11 +410,7 @@ function PanelHeader({
           disabled={saving || savedOk}
           title="Save conversation to knowledge base"
         >
-          {savedOk ? (
-            <Check className="size-3.5" />
-          ) : (
-            <BookmarkPlus className="size-3.5" />
-          )}
+          {savedOk ? <Check className="size-3.5" /> : <BookmarkPlus className="size-3.5" />}
         </button>
       )}
 

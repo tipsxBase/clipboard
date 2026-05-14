@@ -16,6 +16,7 @@ import {
   Edit2,
   Trash2,
   Power,
+  Bot,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -57,6 +58,13 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ];
 
+// AI model options
+const AI_MODELS = [
+  { value: 'claude-opus-4-5', label: 'Claude Opus 4.5' },
+  { value: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5' },
+  { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
+];
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -72,6 +80,8 @@ export function SettingsDialog({
   tempScreenshotFormat: _tempScreenshotFormat,
   tempScreenshotQuality: _tempScreenshotQuality,
   tempScreenshotSaveAction: _tempScreenshotSaveAction,
+  tempApiKey,
+  tempAiModel,
   isRecording: _isRecording,
   isRecordingScreenshotShortcut: _isRecordingScreenshotShortcut,
   isAutoStart,
@@ -86,6 +96,8 @@ export function SettingsDialog({
   onSetTempScreenshotFormat: _onSetTempScreenshotFormat,
   onSetTempScreenshotQuality: _onSetTempScreenshotQuality,
   onSetTempScreenshotSaveAction: _onSetTempScreenshotSaveAction,
+  onSetTempApiKey,
+  onSetTempAiModel,
   onStartRecordingShortcut: _onStartRecordingShortcut,
   onStartRecordingScreenshotShortcut: _onStartRecordingScreenshotShortcut,
   onStopRecordingShortcut,
@@ -122,6 +134,10 @@ export function SettingsDialog({
   onSetTempScreenshotFormat: (v: 'png' | 'jpeg' | 'webp') => void;
   onSetTempScreenshotQuality: (v: number) => void;
   onSetTempScreenshotSaveAction: (v: 'clipboard' | 'file' | 'both') => void;
+  tempApiKey: string;
+  tempAiModel: string;
+  onSetTempApiKey: (v: string) => void;
+  onSetTempAiModel: (v: string) => void;
   onStartRecordingShortcut: () => void;
   onStartRecordingScreenshotShortcut: () => void;
   onStopRecordingShortcut: () => void;
@@ -427,6 +443,41 @@ export function SettingsDialog({
               <div className="flex items-center justify-between">
                 <Label className="text-xs">{t('settings.startAtLogin')}</Label>
                 <Switch checked={isAutoStart} onCheckedChange={handleAutostartToggle} />
+              </div>
+
+              {/* AI Settings */}
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <Bot className="w-4 h-4 text-muted-foreground" />
+                  {t('settings.aiSettings', 'AI Assistant')}
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs">{t('settings.anthropicApiKey', 'Anthropic API Key')}</Label>
+                  <Input
+                    type="password"
+                    value={tempApiKey}
+                    onChange={(e) => onSetTempApiKey(e.target.value)}
+                    placeholder="sk-ant-..."
+                    className="h-9 font-mono text-xs"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs">{t('settings.aiModel', 'AI Model')}</Label>
+                  <Select value={tempAiModel} onValueChange={onSetTempAiModel}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {AI_MODELS.map((m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               {/* Automation Rules */}
