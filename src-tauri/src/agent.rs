@@ -15,7 +15,37 @@ const MAX_TOOL_LOOPS: usize = 10;
 const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
 const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const MAX_TOKENS: u32 = 4096;
+const MAX_TOKENS: u32 = 8192;
+
+const SYSTEM_PROMPT: &str = "\
+You are a personal knowledge assistant embedded in Clipboard Manager, a macOS desktop productivity app. \
+You have access to the user's personal knowledge base — a collection of notes, articles, bookmarks, and \
+clipped content they have saved over time.
+
+\
+TOOL USAGE GUIDELINES:
+\
+- search_knowledge_base: Search before claiming ignorance. Use multiple targeted queries if the first \
+yields insufficient results. Prefer specific keyword phrases over broad single words.
+\
+- get_knowledge_item: Fetch the full content when a search result snippet is too short to fully answer \
+the question. Always read the item before summarising it.
+\
+- list_knowledge_groups: Use this when the user asks about categories, topics, or their overall note \
+structure, or when a broad/exploratory query benefits from an overview first.
+
+\
+RESPONSE GUIDELINES:
+\
+- Be concise and direct. Use markdown (headers, bullet lists, code blocks) only when it genuinely aids \
+readability.
+\
+- When citing content from the knowledge base, mention the note title.
+\
+- If searches return no relevant results, say so clearly and answer from general knowledge if you can.
+\
+- Never fabricate note content — only reference what the tools actually return.\
+";
 
 // ---------------------------------------------------------------------------
 // Provider
@@ -109,30 +139,47 @@ fn knowledge_tools_anthropic() -> Value {
     json!([
         {
             "name": "search_knowledge_base",
-            "description": "Search the user's personal knowledge base for relevant notes and articles using full-text search. Use this when the user asks about topics that might be in their notes.",
+            "description": "Full-text search across the user's personal knowledge base (notes, articles, bookmarks). \
+Call this when the user asks about any topic that might exist in their saved notes. \
+Run multiple searches with different query terms if the first result is insufficient. \
+Returns a list of matching items with id, title, and a content snippet.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "The search query" },
-                    "limit": { "type": "integer", "description": "Max results (1-20, default 8)", "default": 8 }
+                    "query": {
+                        "type": "string",
+                        "description": "Search keywords or phrase. Use specific terms rather than full sentences."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max number of results to return (1–20). Defaults to 8.",
+                        "default": 8
+                    }
                 },
                 "required": ["query"]
             }
         },
         {
             "name": "get_knowledge_item",
-            "description": "Get the full content of a specific knowledge item by its ID.",
+            "description": "Retrieve the complete content of a single knowledge item by its numeric ID. \
+Use this after search_knowledge_base when you need the full text of an item \
+rather than just the snippet returned by search.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "integer", "description": "The ID of the knowledge item" }
+                    "id": {
+                        "type": "integer",
+                        "description": "The numeric ID of the knowledge item (from search results)."
+                    }
                 },
                 "required": ["id"]
             }
         },
         {
             "name": "list_knowledge_groups",
-            "description": "List all knowledge base groups/categories.",
+            "description": "List all groups (folders/categories) in the knowledge base with their item counts. \
+Use this to understand the overall structure, or when the user asks about topics, \
+categories, or what subjects their notes cover.",
             "input_schema": { "type": "object", "properties": {} }
         }
     ])
@@ -144,12 +191,21 @@ fn knowledge_tools_openai() -> Value {
             "type": "function",
             "function": {
                 "name": "search_knowledge_base",
-                "description": "Search the user's personal knowledge base for relevant notes and articles.",
+                "description": "Full-text search across the user's personal knowledge base (notes, articles, bookmarks). \
+Call this when the user asks about any topic that might exist in their saved notes. \
+Run multiple searches with different query terms if the first result is insufficient. \
+Returns a list of matching items with id, title, and a content snippet.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "The search query" },
-                        "limit": { "type": "integer", "description": "Max results (1-20, default 8)" }
+                        "query": {
+                            "type": "string",
+                            "description": "Search keywords or phrase. Use specific terms rather than full sentences."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Max number of results to return (1–20). Defaults to 8."
+                        }
                     },
                     "required": ["query"]
                 }
@@ -159,11 +215,16 @@ fn knowledge_tools_openai() -> Value {
             "type": "function",
             "function": {
                 "name": "get_knowledge_item",
-                "description": "Get the full content of a specific knowledge item by its ID.",
+                "description": "Retrieve the complete content of a single knowledge item by its numeric ID. \
+Use this after search_knowledge_base when you need the full text of an item \
+rather than just the snippet returned by search.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "id": { "type": "integer", "description": "The ID of the knowledge item" }
+                        "id": {
+                            "type": "integer",
+                            "description": "The numeric ID of the knowledge item (from search results)."
+                        }
                     },
                     "required": ["id"]
                 }
@@ -173,7 +234,9 @@ fn knowledge_tools_openai() -> Value {
             "type": "function",
             "function": {
                 "name": "list_knowledge_groups",
-                "description": "List all knowledge base groups/categories.",
+                "description": "List all groups (folders/categories) in the knowledge base with their item counts. \
+Use this to understand the overall structure, or when the user asks about topics, \
+categories, or what subjects their notes cover.",
                 "parameters": { "type": "object", "properties": {} }
             }
         }
@@ -343,6 +406,7 @@ where
     let body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
+        "system": SYSTEM_PROMPT,
         "stream": true,
         "tools": knowledge_tools_anthropic(),
         "messages": messages,
@@ -537,7 +601,9 @@ where
     F: Fn(AgentStreamEvent) + Send + Sync,
 {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let openai_messages = to_openai_messages(messages);
+    let mut openai_messages = to_openai_messages(messages);
+    // Prepend system message as the very first message in the array
+    openai_messages.insert(0, json!({"role": "system", "content": SYSTEM_PROMPT}));
 
     let body = json!({
         "model": model,
