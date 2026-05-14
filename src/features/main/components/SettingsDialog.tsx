@@ -58,7 +58,73 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ];
 
-// AI model options
+// Provider presets for AI settings
+const PROVIDER_PRESETS = {
+  anthropic: {
+    label: 'Anthropic (Claude)',
+    baseUrl: '',
+    model: 'claude-opus-4-5',
+    keyPlaceholder: 'sk-ant-...',
+    requiresKey: true,
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o',
+    keyPlaceholder: 'sk-...',
+    requiresKey: true,
+  },
+  gemini: {
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-pro',
+    keyPlaceholder: 'AIza...',
+    requiresKey: true,
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    keyPlaceholder: 'sk-...',
+    requiresKey: true,
+  },
+  moonshot: {
+    label: 'Moonshot (Kimi)',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+    keyPlaceholder: 'sk-...',
+    requiresKey: true,
+  },
+  groq: {
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    keyPlaceholder: 'gsk_...',
+    requiresKey: true,
+  },
+  ollama: {
+    label: 'Ollama (Local)',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'qwen3:8b',
+    keyPlaceholder: '',
+    requiresKey: false,
+  },
+  azure: {
+    label: 'Azure OpenAI',
+    baseUrl: '',
+    model: '',
+    keyPlaceholder: 'your-azure-api-key',
+    requiresKey: true,
+  },
+  custom: {
+    label: 'Custom',
+    baseUrl: '',
+    model: '',
+    keyPlaceholder: 'sk-...',
+    requiresKey: true,
+  },
+} as const;
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -248,7 +314,21 @@ export function SettingsDialog({
     [onSetTempMaxSize]
   );
 
-  // Handle max size change
+  // Handle provider preset change — auto-fill base URL and clear model
+  const handleProviderChange = useCallback(
+    (p: string) => {
+      const preset = PROVIDER_PRESETS[p as keyof typeof PROVIDER_PRESETS];
+      onSetTempProvider(p);
+      if (preset) {
+        onSetTempBaseUrl(preset.baseUrl);
+        onSetTempAiModel('');
+      }
+    },
+    [onSetTempProvider, onSetTempBaseUrl, onSetTempAiModel]
+  );
+
+  const currentPreset =
+    PROVIDER_PRESETS[tempProvider as keyof typeof PROVIDER_PRESETS] ?? PROVIDER_PRESETS.custom;
 
   return (
     <>
@@ -456,36 +536,39 @@ export function SettingsDialog({
 
                 <div className="space-y-2">
                   <Label className="text-xs">{t('settings.aiProvider', 'Provider')}</Label>
-                  <Select value={tempProvider} onValueChange={onSetTempProvider}>
+                  <Select value={tempProvider} onValueChange={handleProviderChange}>
                     <SelectTrigger className="h-9">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="anthropic">Anthropic (Claude)</SelectItem>
-                      <SelectItem value="openai">OpenAI / Compatible</SelectItem>
+                      {Object.entries(PROVIDER_PRESETS).map(([value, p]) => (
+                        <SelectItem key={value} value={value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
 
-                <div className="space-y-2">
-                  <Label className="text-xs">
-                    {t('settings.anthropicApiKey', 'API Key')}
-                  </Label>
-                  <Input
-                    type="password"
-                    value={tempApiKey}
-                    onChange={(e) => onSetTempApiKey(e.target.value)}
-                    placeholder={tempProvider === 'anthropic' ? 'sk-ant-...' : 'sk-...'}
-                    className="h-9 font-mono text-xs"
-                  />
-                </div>
+                {currentPreset.requiresKey && (
+                  <div className="space-y-2">
+                    <Label className="text-xs">{t('settings.anthropicApiKey', 'API Key')}</Label>
+                    <Input
+                      type="password"
+                      value={tempApiKey}
+                      onChange={(e) => onSetTempApiKey(e.target.value)}
+                      placeholder={currentPreset.keyPlaceholder}
+                      className="h-9 font-mono text-xs"
+                    />
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <Label className="text-xs">{t('settings.aiModel', 'Model')}</Label>
                   <Input
                     value={tempAiModel}
                     onChange={(e) => onSetTempAiModel(e.target.value)}
-                    placeholder={tempProvider === 'anthropic' ? 'claude-opus-4-5' : 'gpt-4o'}
+                    placeholder={currentPreset.model || 'model-name'}
                     className="h-9 font-mono text-xs"
                   />
                 </div>
@@ -500,11 +583,7 @@ export function SettingsDialog({
                   <Input
                     value={tempBaseUrl}
                     onChange={(e) => onSetTempBaseUrl(e.target.value)}
-                    placeholder={
-                      tempProvider === 'openai'
-                        ? 'https://api.openai.com'
-                        : 'https://api.anthropic.com'
-                    }
+                    placeholder={currentPreset.baseUrl || 'https://...'}
                     className="h-9 font-mono text-xs"
                   />
                 </div>

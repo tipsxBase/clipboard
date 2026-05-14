@@ -13,7 +13,7 @@ const DEFAULT_MODEL_ANTHROPIC: &str = "claude-opus-4-5";
 const DEFAULT_MODEL_OPENAI: &str = "gpt-4o";
 const MAX_TOOL_LOOPS: usize = 10;
 const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
-const OPENAI_API_BASE: &str = "https://api.openai.com";
+const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOKENS: u32 = 4096;
 
@@ -24,14 +24,19 @@ const MAX_TOKENS: u32 = 4096;
 #[derive(Debug, Clone, PartialEq)]
 enum Provider {
     Anthropic,
-    /// OpenAI or any OpenAI-compatible API (DeepSeek, Ollama, Qwen, etc.)
+    /// OpenAI or any OpenAI-compatible API (DeepSeek, Ollama, Gemini, Groq, etc.)
     OpenAI,
+    /// Azure OpenAI — same wire format as OpenAI, but uses `api-key` auth header.
+    Azure,
 }
 
 impl Provider {
     fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
-            "openai" => Provider::OpenAI,
+            "openai" | "gemini" | "deepseek" | "moonshot" | "groq" | "ollama" | "custom" => {
+                Provider::OpenAI
+            }
+            "azure" => Provider::Azure,
             _ => Provider::Anthropic,
         }
     }
@@ -40,13 +45,14 @@ impl Provider {
         match self {
             Provider::Anthropic => ANTHROPIC_API_BASE,
             Provider::OpenAI => OPENAI_API_BASE,
+            Provider::Azure => "",
         }
     }
 
     fn default_model(&self) -> &str {
         match self {
             Provider::Anthropic => DEFAULT_MODEL_ANTHROPIC,
-            Provider::OpenAI => DEFAULT_MODEL_OPENAI,
+            Provider::OpenAI | Provider::Azure => DEFAULT_MODEL_OPENAI,
         }
     }
 }
@@ -58,11 +64,23 @@ impl Provider {
 #[derive(Debug, Serialize, Clone)]
 #[serde(tag = "kind")]
 pub enum AgentStreamEvent {
-    TextDelta { text: String },
-    ThinkingDelta { text: String },
-    ToolUseStart { tool_name: String, input: String },
-    ToolUseDone { tool_name: String, result_summary: String },
-    Error { message: String },
+    TextDelta {
+        text: String,
+    },
+    ThinkingDelta {
+        text: String,
+    },
+    ToolUseStart {
+        tool_name: String,
+        input: String,
+    },
+    ToolUseDone {
+        tool_name: String,
+        result_summary: String,
+    },
+    Error {
+        message: String,
+    },
     Done,
 }
 
@@ -270,7 +288,11 @@ fn to_openai_messages(messages: &[ChatMessage]) -> Vec<Value> {
                     obj.insert("role".to_string(), json!("assistant"));
                     obj.insert(
                         "content".to_string(),
-                        if text_content.is_empty() { Value::Null } else { json!(text_content) },
+                        if text_content.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(text_content)
+                        },
                     );
                     if !tool_calls.is_empty() {
                         obj.insert("tool_calls".to_string(), json!(tool_calls));
@@ -414,7 +436,10 @@ where
                     if data == "[DONE]" {
                         flush_text_block!();
                         flush_tool_block!();
-                        return Ok(TurnResult { stop_reason, content_blocks });
+                        return Ok(TurnResult {
+                            stop_reason,
+                            content_blocks,
+                        });
                     }
                     sse_buf.data = data.to_string();
                 } else if let Some(event) = line.strip_prefix("event: ") {
@@ -428,7 +453,10 @@ where
 
     flush_text_block!();
     flush_tool_block!();
-    Ok(TurnResult { stop_reason, content_blocks })
+    Ok(TurnResult {
+        stop_reason,
+        content_blocks,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -463,12 +491,16 @@ fn process_anthropic_sse<F>(
                 "text_delta" => {
                     if let Some(text) = delta["text"].as_str() {
                         current_text.push_str(text);
-                        callback(AgentStreamEvent::TextDelta { text: text.to_string() });
+                        callback(AgentStreamEvent::TextDelta {
+                            text: text.to_string(),
+                        });
                     }
                 }
                 "thinking_delta" => {
                     if let Some(t) = delta["thinking"].as_str() {
-                        callback(AgentStreamEvent::ThinkingDelta { text: t.to_string() });
+                        callback(AgentStreamEvent::ThinkingDelta {
+                            text: t.to_string(),
+                        });
                     }
                 }
                 "input_json_delta" => {
@@ -498,12 +530,13 @@ async fn stream_one_turn_openai<F>(
     base_url: &str,
     model: &str,
     messages: &[ChatMessage],
+    provider: &Provider,
     callback: &F,
 ) -> Result<TurnResult, String>
 where
     F: Fn(AgentStreamEvent) + Send + Sync,
 {
-    let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let openai_messages = to_openai_messages(messages);
 
     let body = json!({
@@ -517,7 +550,11 @@ where
 
     let mut req = client.post(&url).header("content-type", "application/json");
     if !api_key.is_empty() {
-        req = req.header("Authorization", format!("Bearer {api_key}"));
+        if *provider == Provider::Azure {
+            req = req.header("api-key", api_key);
+        } else {
+            req = req.header("Authorization", format!("Bearer {api_key}"));
+        }
     }
 
     let response = req
@@ -574,7 +611,9 @@ where
                         if let Some(text) = delta["content"].as_str() {
                             if !text.is_empty() {
                                 current_text.push_str(text);
-                                callback(AgentStreamEvent::TextDelta { text: text.to_string() });
+                                callback(AgentStreamEvent::TextDelta {
+                                    text: text.to_string(),
+                                });
                             }
                         }
 
@@ -625,7 +664,10 @@ where
         }));
     }
 
-    Ok(TurnResult { stop_reason, content_blocks })
+    Ok(TurnResult {
+        stop_reason,
+        content_blocks,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -656,10 +698,21 @@ where
         .unwrap_or_else(|| provider.default_model())
         .to_string();
 
-    // Anthropic requires an API key; OpenAI-compatible may run locally without one
-    if provider == Provider::Anthropic && request.api_key.trim().is_empty() {
+    // Anthropic and Azure require an API key; OpenAI-compatible may run locally without one
+    if matches!(provider, Provider::Anthropic | Provider::Azure)
+        && request.api_key.trim().is_empty()
+    {
         callback(AgentStreamEvent::Error {
-            message: "Anthropic API key is not configured. Please add it in Settings.".to_string(),
+            message: "API key is not configured. Please add it in Settings.".to_string(),
+        });
+        return Ok(());
+    }
+
+    // Azure requires a base URL (resource endpoint + deployment path)
+    if provider == Provider::Azure && base_url.is_empty() {
+        callback(AgentStreamEvent::Error {
+            message: "Azure OpenAI requires a Base URL. Please configure it in Settings."
+                .to_string(),
         });
         return Ok(());
     }
@@ -671,13 +724,24 @@ where
         let turn_result = match provider {
             Provider::Anthropic => {
                 stream_one_turn_anthropic(
-                    &client, &request.api_key, &base_url, &model, &messages, &callback,
+                    &client,
+                    &request.api_key,
+                    &base_url,
+                    &model,
+                    &messages,
+                    &callback,
                 )
                 .await
             }
-            Provider::OpenAI => {
+            Provider::OpenAI | Provider::Azure => {
                 stream_one_turn_openai(
-                    &client, &request.api_key, &base_url, &model, &messages, &callback,
+                    &client,
+                    &request.api_key,
+                    &base_url,
+                    &model,
+                    &messages,
+                    &provider,
+                    &callback,
                 )
                 .await
             }
