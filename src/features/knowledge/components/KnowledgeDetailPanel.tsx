@@ -4,32 +4,6 @@
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-// Selectors for elements that already handle their own click/focus —
-// clicking inside these should not trigger the container focus proxy.
-const EDITOR_CLICK_IGNORE_SELECTOR = [
-  '[contenteditable="true"]',
-  '.bn-formatting-toolbar',
-  '.bn-link-toolbar',
-  '.bn-side-menu',
-  '.bn-form-popover',
-  '[role="menu"]',
-  '[role="dialog"]',
-].join(', ');
-
-function shouldIgnoreEditorContainerClick(target: HTMLElement): boolean {
-  return Boolean(target.closest(EDITOR_CLICK_IGNORE_SELECTOR));
-}
-
-// Find the last block whose content is an array (i.e. supports text cursor).
-function findLastTextBlock(
-  blocks: Array<{ id: string; content?: unknown }>
-): { id: string } | null {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i];
-    if (Array.isArray(block.content)) return block;
-  }
-  return null;
-}
 import {
   Save,
   Archive,
@@ -93,39 +67,17 @@ function KnowledgeBlockEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleContainerClick = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!editable) return;
-      const target = e.target instanceof HTMLElement ? e.target : null;
-      if (!target || shouldIgnoreEditorContainerClick(target)) return;
-
-      const blocks = editor.document as Array<{ id: string; content?: unknown }>;
-      const targetBlock = findLastTextBlock(blocks);
-      if (targetBlock) {
-        try {
-          editor.setTextCursorPosition(targetBlock.id, 'end');
-        } catch {
-          // Ignore transient selection errors; fall back to plain focus.
-        }
-      }
-      editor.focus();
-    },
-    [editor, editable]
-  );
-
   return (
-    <div className="h-full" onClick={handleContainerClick}>
-      <BlockNoteView
-        editor={editor}
-        editable={editable}
-        theme={isDark ? 'dark' : 'light'}
-        onChange={async () => {
-          const raw = await editor.blocksToMarkdownLossy(editor.document);
-          onContentChange(decodeWikilinks(raw));
-        }}
-        className="h-full"
-      />
-    </div>
+    <BlockNoteView
+      editor={editor}
+      editable={editable}
+      theme={isDark ? 'dark' : 'light'}
+      onChange={async () => {
+        const raw = await editor.blocksToMarkdownLossy(editor.document);
+        onContentChange(decodeWikilinks(raw));
+      }}
+      className="h-full block-note-editor"
+    />
   );
 }
 

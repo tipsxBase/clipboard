@@ -543,8 +543,12 @@ function MainWindowInner() {
         onSetTempScreenshotSaveAction={settings.setTempScreenshotSaveAction}
         tempApiKey={settings.tempApiKey}
         tempAiModel={settings.tempAiModel}
+        tempProvider={settings.tempProvider}
+        tempBaseUrl={settings.tempBaseUrl}
         onSetTempApiKey={settings.setTempApiKey}
         onSetTempAiModel={settings.setTempAiModel}
+        onSetTempProvider={settings.setTempProvider}
+        onSetTempBaseUrl={settings.setTempBaseUrl}
         onStartRecordingShortcut={settings.startRecordingShortcut}
         onStartRecordingScreenshotShortcut={settings.startRecordingScreenshotShortcut}
         onStopRecordingShortcut={settings.stopRecordingShortcut}

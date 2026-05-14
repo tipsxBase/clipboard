@@ -693,6 +693,8 @@ pub fn save_config(
     screenshot_save_action: String,
     anthropic_api_key: Option<String>,
     ai_model: Option<String>,
+    provider: Option<String>,
+    api_base_url: Option<String>,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
     let (old_shortcut, old_screenshot_shortcut) = {
@@ -719,6 +721,8 @@ pub fn save_config(
         screenshot_save_action: screenshot_save_action.clone(),
         anthropic_api_key: anthropic_api_key.unwrap_or_default(),
         ai_model: ai_model.unwrap_or_else(|| "claude-opus-4-5".to_string()),
+        provider: provider.unwrap_or_else(|| "anthropic".to_string()),
+        api_base_url: api_base_url.unwrap_or_default(),
     };
 
     // Save to database

@@ -61,6 +61,8 @@ export interface AppConfig {
   screenshot_save_action?: 'clipboard' | 'file' | 'both';
   anthropic_api_key?: string;
   ai_model?: string;
+  provider?: string;
+  api_base_url?: string;
 }
 
 export interface CaptureResult {

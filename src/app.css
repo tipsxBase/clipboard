@@ -673,3 +673,7 @@ body {
   color: hsl(var(--foreground));
   background-color: hsl(var(--popover));
 }
+
+.block-note-editor .bn-editor {
+  height: 100%;
+}

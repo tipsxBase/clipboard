@@ -140,9 +140,7 @@ export function useAiChat() {
 
       // Build message history for the API (include previous messages + current user msg)
       const apiMessages = [
-        ...history
-          .filter((m) => !m.isStreaming)
-          .map((m) => ({ role: m.role, content: m.content })),
+        ...history.filter((m) => !m.isStreaming).map((m) => ({ role: m.role, content: m.content })),
         { role: 'user' as const, content: text },
       ];
 
@@ -232,7 +230,9 @@ export function useAiChat() {
           request: {
             messages: apiMessages,
             api_key: config.anthropic_api_key ?? '',
-            model: config.ai_model ?? 'claude-opus-4-5',
+            model: config.ai_model ?? '',
+            provider: config.provider ?? 'anthropic',
+            base_url: config.api_base_url ?? '',
           },
         });
       } catch (err) {

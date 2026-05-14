@@ -59,12 +59,6 @@ const THEMES = [
 ];
 
 // AI model options
-const AI_MODELS = [
-  { value: 'claude-opus-4-5', label: 'Claude Opus 4.5' },
-  { value: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5' },
-  { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
-];
-
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -82,6 +76,8 @@ export function SettingsDialog({
   tempScreenshotSaveAction: _tempScreenshotSaveAction,
   tempApiKey,
   tempAiModel,
+  tempProvider,
+  tempBaseUrl,
   isRecording: _isRecording,
   isRecordingScreenshotShortcut: _isRecordingScreenshotShortcut,
   isAutoStart,
@@ -98,6 +94,8 @@ export function SettingsDialog({
   onSetTempScreenshotSaveAction: _onSetTempScreenshotSaveAction,
   onSetTempApiKey,
   onSetTempAiModel,
+  onSetTempProvider,
+  onSetTempBaseUrl,
   onStartRecordingShortcut: _onStartRecordingShortcut,
   onStartRecordingScreenshotShortcut: _onStartRecordingScreenshotShortcut,
   onStopRecordingShortcut,
@@ -136,8 +134,12 @@ export function SettingsDialog({
   onSetTempScreenshotSaveAction: (v: 'clipboard' | 'file' | 'both') => void;
   tempApiKey: string;
   tempAiModel: string;
+  tempProvider: string;
+  tempBaseUrl: string;
   onSetTempApiKey: (v: string) => void;
   onSetTempAiModel: (v: string) => void;
+  onSetTempProvider: (v: string) => void;
+  onSetTempBaseUrl: (v: string) => void;
   onStartRecordingShortcut: () => void;
   onStartRecordingScreenshotShortcut: () => void;
   onStopRecordingShortcut: () => void;
@@ -453,30 +455,58 @@ export function SettingsDialog({
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-xs">{t('settings.anthropicApiKey', 'Anthropic API Key')}</Label>
+                  <Label className="text-xs">{t('settings.aiProvider', 'Provider')}</Label>
+                  <Select value={tempProvider} onValueChange={onSetTempProvider}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="anthropic">Anthropic (Claude)</SelectItem>
+                      <SelectItem value="openai">OpenAI / Compatible</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs">
+                    {t('settings.anthropicApiKey', 'API Key')}
+                  </Label>
                   <Input
                     type="password"
                     value={tempApiKey}
                     onChange={(e) => onSetTempApiKey(e.target.value)}
-                    placeholder="sk-ant-..."
+                    placeholder={tempProvider === 'anthropic' ? 'sk-ant-...' : 'sk-...'}
                     className="h-9 font-mono text-xs"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-xs">{t('settings.aiModel', 'AI Model')}</Label>
-                  <Select value={tempAiModel} onValueChange={onSetTempAiModel}>
-                    <SelectTrigger className="h-9">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {AI_MODELS.map((m) => (
-                        <SelectItem key={m.value} value={m.value}>
-                          {m.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label className="text-xs">{t('settings.aiModel', 'Model')}</Label>
+                  <Input
+                    value={tempAiModel}
+                    onChange={(e) => onSetTempAiModel(e.target.value)}
+                    placeholder={tempProvider === 'anthropic' ? 'claude-opus-4-5' : 'gpt-4o'}
+                    className="h-9 font-mono text-xs"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs">
+                    {t('settings.aiBaseUrl', 'API Base URL')}
+                    <span className="ml-1 text-muted-foreground">
+                      ({t('settings.aiBaseUrlHint', 'leave empty for default')})
+                    </span>
+                  </Label>
+                  <Input
+                    value={tempBaseUrl}
+                    onChange={(e) => onSetTempBaseUrl(e.target.value)}
+                    placeholder={
+                      tempProvider === 'openai'
+                        ? 'https://api.openai.com'
+                        : 'https://api.anthropic.com'
+                    }
+                    className="h-9 font-mono text-xs"
+                  />
                 </div>
               </div>
 

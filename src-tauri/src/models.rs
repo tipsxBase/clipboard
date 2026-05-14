@@ -169,9 +169,15 @@ pub struct AppConfig {
     // Anthropic API key for native agent
     #[serde(default)]
     pub anthropic_api_key: String,
-    // AI model to use (e.g., "claude-opus-4-5")
+    // AI model to use (e.g., "claude-opus-4-5", "gpt-4o")
     #[serde(default = "default_ai_model")]
     pub ai_model: String,
+    // AI provider: "anthropic" | "openai"
+    #[serde(default = "default_provider")]
+    pub provider: String,
+    // Custom API base URL (leave empty for default)
+    #[serde(default)]
+    pub api_base_url: String,
 }
 
 fn default_screenshot_shortcut() -> String {
@@ -192,6 +198,10 @@ fn default_screenshot_action() -> String {
 
 fn default_ai_model() -> String {
     "claude-opus-4-5".to_string()
+}
+
+fn default_provider() -> String {
+    "anthropic".to_string()
 }
 
 fn default_language() -> String {
@@ -218,6 +228,8 @@ impl Default for AppConfig {
             screenshot_save_action: "clipboard".to_string(),
             anthropic_api_key: String::new(),
             ai_model: "claude-opus-4-5".to_string(),
+            provider: "anthropic".to_string(),
+            api_base_url: String::new(),
         }
     }
 }
@@ -280,6 +292,14 @@ impl AppConfig {
                 .get("ai_model")
                 .cloned()
                 .unwrap_or_else(|| "claude-opus-4-5".to_string()),
+            provider: config_values
+                .get("provider")
+                .cloned()
+                .unwrap_or_else(|| "anthropic".to_string()),
+            api_base_url: config_values
+                .get("api_base_url")
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -299,6 +319,8 @@ impl AppConfig {
             "screenshot_save_action": self.screenshot_save_action,
             "anthropic_api_key": self.anthropic_api_key,
             "ai_model": self.ai_model,
+            "provider": self.provider,
+            "api_base_url": self.api_base_url,
         });
 
         if let serde_json::Value::Object(map) = config_values {

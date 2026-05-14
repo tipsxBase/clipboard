@@ -9,58 +9,85 @@ use crate::db::Database;
 // Constants
 // ---------------------------------------------------------------------------
 
-const DEFAULT_MODEL: &str = "claude-opus-4-5";
+const DEFAULT_MODEL_ANTHROPIC: &str = "claude-opus-4-5";
+const DEFAULT_MODEL_OPENAI: &str = "gpt-4o";
 const MAX_TOOL_LOOPS: usize = 10;
-const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
+const OPENAI_API_BASE: &str = "https://api.openai.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOKENS: u32 = 4096;
+
+// ---------------------------------------------------------------------------
+// Provider
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Provider {
+    Anthropic,
+    /// OpenAI or any OpenAI-compatible API (DeepSeek, Ollama, Qwen, etc.)
+    OpenAI,
+}
+
+impl Provider {
+    fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "openai" => Provider::OpenAI,
+            _ => Provider::Anthropic,
+        }
+    }
+
+    fn default_base_url(&self) -> &str {
+        match self {
+            Provider::Anthropic => ANTHROPIC_API_BASE,
+            Provider::OpenAI => OPENAI_API_BASE,
+        }
+    }
+
+    fn default_model(&self) -> &str {
+        match self {
+            Provider::Anthropic => DEFAULT_MODEL_ANTHROPIC,
+            Provider::OpenAI => DEFAULT_MODEL_OPENAI,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
 
-/// Events emitted to the frontend during a streaming agent session.
 #[derive(Debug, Serialize, Clone)]
 #[serde(tag = "kind")]
 pub enum AgentStreamEvent {
-    /// Incremental text token.
     TextDelta { text: String },
-    /// Incremental thinking/reasoning token.
     ThinkingDelta { text: String },
-    /// Agent is about to execute a tool.
     ToolUseStart { tool_name: String, input: String },
-    /// Tool execution completed.
     ToolUseDone { tool_name: String, result_summary: String },
-    /// An error occurred.
     Error { message: String },
-    /// Stream finished successfully.
     Done,
 }
 
-/// A single message in the multi-turn conversation history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
-    /// Content can be a plain string or an array of content blocks.
     pub content: Value,
 }
 
-/// Parameters for `run_agent_stream`.
 #[derive(Debug, Deserialize)]
 pub struct AgentStreamRequest {
-    /// Full conversation history (excluding the current user message which is
-    /// appended from the `message` field below, but the frontend may also
-    /// pass all messages including the last user message in `messages`).
     pub messages: Vec<ChatMessage>,
     pub api_key: String,
     pub model: Option<String>,
+    /// "anthropic" | "openai" — defaults to "anthropic"
+    pub provider: Option<String>,
+    /// Custom API base URL (e.g. "http://localhost:11434" for Ollama).
+    pub base_url: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
 // Tool schemas
 // ---------------------------------------------------------------------------
 
-fn knowledge_tools() -> Value {
+fn knowledge_tools_anthropic() -> Value {
     json!([
         {
             "name": "search_knowledge_base",
@@ -68,46 +95,75 @@ fn knowledge_tools() -> Value {
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "The search query to find relevant knowledge items"
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Maximum number of results to return (1-20, default: 8)",
-                        "default": 8
-                    }
+                    "query": { "type": "string", "description": "The search query" },
+                    "limit": { "type": "integer", "description": "Max results (1-20, default 8)", "default": 8 }
                 },
                 "required": ["query"]
             }
         },
         {
             "name": "get_knowledge_item",
-            "description": "Get the full content of a specific knowledge item by its ID. Use this after search to read the complete note.",
+            "description": "Get the full content of a specific knowledge item by its ID.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "id": {
-                        "type": "integer",
-                        "description": "The ID of the knowledge item"
-                    }
+                    "id": { "type": "integer", "description": "The ID of the knowledge item" }
                 },
                 "required": ["id"]
             }
         },
         {
             "name": "list_knowledge_groups",
-            "description": "List all knowledge base groups/categories. Use this to understand how the user's knowledge is organized.",
-            "input_schema": {
-                "type": "object",
-                "properties": {}
+            "description": "List all knowledge base groups/categories.",
+            "input_schema": { "type": "object", "properties": {} }
+        }
+    ])
+}
+
+fn knowledge_tools_openai() -> Value {
+    json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "search_knowledge_base",
+                "description": "Search the user's personal knowledge base for relevant notes and articles.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "The search query" },
+                        "limit": { "type": "integer", "description": "Max results (1-20, default 8)" }
+                    },
+                    "required": ["query"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_knowledge_item",
+                "description": "Get the full content of a specific knowledge item by its ID.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer", "description": "The ID of the knowledge item" }
+                    },
+                    "required": ["id"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_knowledge_groups",
+                "description": "List all knowledge base groups/categories.",
+                "parameters": { "type": "object", "properties": {} }
             }
         }
     ])
 }
 
 // ---------------------------------------------------------------------------
-// Tool execution
+// Tool execution (shared)
 // ---------------------------------------------------------------------------
 
 fn execute_tool(tool_name: &str, input: &Value, db: &Arc<Database>) -> Value {
@@ -137,7 +193,99 @@ fn execute_tool(tool_name: &str, input: &Value, db: &Arc<Database>) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// SSE parsing helpers
+// Message conversion: internal (Anthropic format) → OpenAI format
+// ---------------------------------------------------------------------------
+
+fn to_openai_messages(messages: &[ChatMessage]) -> Vec<Value> {
+    let mut result: Vec<Value> = Vec::new();
+
+    for msg in messages {
+        match msg.role.as_str() {
+            "user" => {
+                if msg.content.is_string() {
+                    result.push(json!({"role": "user", "content": msg.content}));
+                } else if let Some(arr) = msg.content.as_array() {
+                    let mut text_parts: Vec<String> = Vec::new();
+                    let mut tool_results: Vec<Value> = Vec::new();
+
+                    for block in arr {
+                        match block["type"].as_str() {
+                            Some("text") => {
+                                if let Some(t) = block["text"].as_str() {
+                                    text_parts.push(t.to_string());
+                                }
+                            }
+                            Some("tool_result") => {
+                                let tool_call_id =
+                                    block["tool_use_id"].as_str().unwrap_or("").to_string();
+                                let content = match &block["content"] {
+                                    Value::String(s) => s.clone(),
+                                    other => other.to_string(),
+                                };
+                                tool_results.push(json!({
+                                    "role": "tool",
+                                    "tool_call_id": tool_call_id,
+                                    "content": content,
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !text_parts.is_empty() {
+                        result.push(json!({"role": "user", "content": text_parts.join("\n")}));
+                    }
+                    result.extend(tool_results);
+                }
+            }
+            "assistant" => {
+                if msg.content.is_string() {
+                    result.push(json!({"role": "assistant", "content": msg.content}));
+                } else if let Some(arr) = msg.content.as_array() {
+                    let mut text_content = String::new();
+                    let mut tool_calls: Vec<Value> = Vec::new();
+
+                    for block in arr {
+                        match block["type"].as_str() {
+                            Some("text") => {
+                                if let Some(t) = block["text"].as_str() {
+                                    text_content.push_str(t);
+                                }
+                            }
+                            Some("tool_use") => {
+                                let id = block["id"].as_str().unwrap_or("").to_string();
+                                let name = block["name"].as_str().unwrap_or("").to_string();
+                                let args = serde_json::to_string(&block["input"])
+                                    .unwrap_or_else(|_| "{}".to_string());
+                                tool_calls.push(json!({
+                                    "id": id,
+                                    "type": "function",
+                                    "function": { "name": name, "arguments": args }
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("role".to_string(), json!("assistant"));
+                    obj.insert(
+                        "content".to_string(),
+                        if text_content.is_empty() { Value::Null } else { json!(text_content) },
+                    );
+                    if !tool_calls.is_empty() {
+                        obj.insert("tool_calls".to_string(), json!(tool_calls));
+                    }
+                    result.push(Value::Object(obj));
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// SSE helpers
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -146,21 +294,21 @@ struct SseEvent {
     data: String,
 }
 
-/// Collected result from one streaming turn.
 struct TurnResult {
-    /// stop_reason returned by the API ("end_turn" | "tool_use" | "max_tokens" etc.)
+    /// Normalized stop reason: "end_turn" | "tool_use" | "max_tokens"
     stop_reason: String,
-    /// The assistant content blocks for this turn, to be appended to the message history.
+    /// Content blocks in Anthropic format (text / tool_use).
     content_blocks: Vec<Value>,
 }
 
 // ---------------------------------------------------------------------------
-// Core streaming implementation
+// Anthropic streaming
 // ---------------------------------------------------------------------------
 
-async fn stream_one_turn<F>(
+async fn stream_one_turn_anthropic<F>(
     client: &reqwest::Client,
     api_key: &str,
+    base_url: &str,
     model: &str,
     messages: &[ChatMessage],
     callback: &F,
@@ -168,16 +316,18 @@ async fn stream_one_turn<F>(
 where
     F: Fn(AgentStreamEvent) + Send + Sync,
 {
+    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
+
     let body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "stream": true,
-        "tools": knowledge_tools(),
+        "tools": knowledge_tools_anthropic(),
         "messages": messages,
     });
 
     let response = client
-        .post(ANTHROPIC_API_URL)
+        .post(&url)
         .header("x-api-key", api_key)
         .header("anthropic-version", ANTHROPIC_VERSION)
         .header("content-type", "application/json")
@@ -196,11 +346,8 @@ where
     let mut line_buf = String::new();
     let mut sse_buf = SseEvent::default();
 
-    // Per-turn state
     let mut stop_reason = String::from("end_turn");
     let mut content_blocks: Vec<Value> = Vec::new();
-
-    // Current streaming state per block index
     let mut current_block_index: i64 = -1;
     let mut current_block_type = String::new();
     let mut current_text = String::new();
@@ -211,10 +358,7 @@ where
     macro_rules! flush_text_block {
         () => {
             if !current_text.is_empty() && current_block_type == "text" {
-                content_blocks.push(json!({
-                    "type": "text",
-                    "text": current_text
-                }));
+                content_blocks.push(json!({"type": "text", "text": current_text}));
                 current_text.clear();
             }
         };
@@ -243,7 +387,6 @@ where
         let text = String::from_utf8_lossy(&bytes);
         line_buf.push_str(&text);
 
-        // Process all complete lines from the buffer
         loop {
             if let Some(newline_pos) = line_buf.find('\n') {
                 let raw_line = line_buf[..newline_pos].to_string();
@@ -251,11 +394,9 @@ where
                 let line = raw_line.trim_end_matches('\r');
 
                 if line.is_empty() {
-                    // Empty line = end of SSE event
                     if !sse_buf.data.is_empty() {
                         if let Ok(data) = serde_json::from_str::<Value>(&sse_buf.data) {
-                            process_sse_data(
-                                &sse_buf.event_type,
+                            process_anthropic_sse(
                                 &data,
                                 callback,
                                 &mut stop_reason,
@@ -271,7 +412,6 @@ where
                     sse_buf = SseEvent::default();
                 } else if let Some(data) = line.strip_prefix("data: ") {
                     if data == "[DONE]" {
-                        // Flush any remaining block
                         flush_text_block!();
                         flush_tool_block!();
                         return Ok(TurnResult { stop_reason, content_blocks });
@@ -286,16 +426,13 @@ where
         }
     }
 
-    // Flush remaining blocks at stream end
     flush_text_block!();
     flush_tool_block!();
-
     Ok(TurnResult { stop_reason, content_blocks })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn process_sse_data<F>(
-    event_type: &str,
+fn process_anthropic_sse<F>(
     data: &Value,
     callback: &F,
     stop_reason: &mut String,
@@ -308,55 +445,39 @@ fn process_sse_data<F>(
 ) where
     F: Fn(AgentStreamEvent),
 {
-    let data_type = data["type"].as_str().unwrap_or("");
-
-    match data_type {
+    let _ = current_block_index;
+    match data["type"].as_str().unwrap_or("") {
         "content_block_start" => {
-            let index = data["index"].as_i64().unwrap_or(0);
-            *current_block_index = index;
             let block = &data["content_block"];
             let block_type = block["type"].as_str().unwrap_or("");
             *current_block_type = block_type.to_string();
-
             if block_type == "tool_use" {
                 *current_tool_id = block["id"].as_str().unwrap_or("").to_string();
                 *current_tool_name = block["name"].as_str().unwrap_or("").to_string();
                 current_tool_input_json.clear();
-            } else if block_type == "text" {
-                // text block starting
             }
         }
         "content_block_delta" => {
             let delta = &data["delta"];
-            let delta_type = delta["type"].as_str().unwrap_or("");
-
-            match delta_type {
+            match delta["type"].as_str().unwrap_or("") {
                 "text_delta" => {
                     if let Some(text) = delta["text"].as_str() {
                         current_text.push_str(text);
-                        callback(AgentStreamEvent::TextDelta {
-                            text: text.to_string(),
-                        });
+                        callback(AgentStreamEvent::TextDelta { text: text.to_string() });
                     }
                 }
                 "thinking_delta" => {
-                    if let Some(thinking) = delta["thinking"].as_str() {
-                        callback(AgentStreamEvent::ThinkingDelta {
-                            text: thinking.to_string(),
-                        });
+                    if let Some(t) = delta["thinking"].as_str() {
+                        callback(AgentStreamEvent::ThinkingDelta { text: t.to_string() });
                     }
                 }
                 "input_json_delta" => {
-                    if let Some(partial) = delta["partial_json"].as_str() {
-                        current_tool_input_json.push_str(partial);
+                    if let Some(p) = delta["partial_json"].as_str() {
+                        current_tool_input_json.push_str(p);
                     }
                 }
                 _ => {}
             }
-        }
-        "content_block_stop" => {
-            // Block finished; flush will happen when we need the value
-            let _ = current_block_index;
         }
         "message_delta" => {
             if let Some(reason) = data["delta"]["stop_reason"].as_str() {
@@ -365,6 +486,146 @@ fn process_sse_data<F>(
         }
         _ => {}
     }
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI-compatible streaming
+// ---------------------------------------------------------------------------
+
+async fn stream_one_turn_openai<F>(
+    client: &reqwest::Client,
+    api_key: &str,
+    base_url: &str,
+    model: &str,
+    messages: &[ChatMessage],
+    callback: &F,
+) -> Result<TurnResult, String>
+where
+    F: Fn(AgentStreamEvent) + Send + Sync,
+{
+    let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
+    let openai_messages = to_openai_messages(messages);
+
+    let body = json!({
+        "model": model,
+        "max_tokens": MAX_TOKENS,
+        "stream": true,
+        "tools": knowledge_tools_openai(),
+        "tool_choice": "auto",
+        "messages": openai_messages,
+    });
+
+    let mut req = client.post(&url).header("content-type", "application/json");
+    if !api_key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {api_key}"));
+    }
+
+    let response = req
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let err_body = response.text().await.unwrap_or_default();
+        return Err(format!("API error {status}: {err_body}"));
+    }
+
+    let mut byte_stream = response.bytes_stream();
+    let mut line_buf = String::new();
+
+    let mut stop_reason = String::from("end_turn");
+    let mut current_text = String::new();
+    // (id, name, accumulated_arguments)
+    let mut tool_call_acc: Vec<(String, String, String)> = Vec::new();
+
+    while let Some(chunk) = byte_stream.next().await {
+        let bytes = chunk.map_err(|e| format!("Stream read error: {e}"))?;
+        let text = String::from_utf8_lossy(&bytes);
+        line_buf.push_str(&text);
+
+        loop {
+            if let Some(newline_pos) = line_buf.find('\n') {
+                let raw_line = line_buf[..newline_pos].to_string();
+                line_buf = line_buf[newline_pos + 1..].to_string();
+                let line = raw_line.trim_end_matches('\r');
+
+                if let Some(data) = line.strip_prefix("data: ") {
+                    if data == "[DONE]" {
+                        break;
+                    }
+                    if let Ok(chunk_data) = serde_json::from_str::<Value>(data) {
+                        let choice = &chunk_data["choices"][0];
+
+                        if let Some(reason) = choice["finish_reason"].as_str() {
+                            if !reason.is_empty() {
+                                // Normalize OpenAI "tool_calls" → "tool_use"
+                                stop_reason = if reason == "tool_calls" {
+                                    "tool_use".to_string()
+                                } else {
+                                    reason.to_string()
+                                };
+                            }
+                        }
+
+                        let delta = &choice["delta"];
+
+                        if let Some(text) = delta["content"].as_str() {
+                            if !text.is_empty() {
+                                current_text.push_str(text);
+                                callback(AgentStreamEvent::TextDelta { text: text.to_string() });
+                            }
+                        }
+
+                        if let Some(tc_arr) = delta["tool_calls"].as_array() {
+                            for tc in tc_arr {
+                                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                                while tool_call_acc.len() <= idx {
+                                    tool_call_acc.push((
+                                        String::new(),
+                                        String::new(),
+                                        String::new(),
+                                    ));
+                                }
+                                if let Some(id) = tc["id"].as_str() {
+                                    tool_call_acc[idx].0 = id.to_string();
+                                }
+                                if let Some(name) = tc["function"]["name"].as_str() {
+                                    tool_call_acc[idx].1 = name.to_string();
+                                }
+                                if let Some(args) = tc["function"]["arguments"].as_str() {
+                                    tool_call_acc[idx].2.push_str(args);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Build Anthropic-format content blocks
+    let mut content_blocks: Vec<Value> = Vec::new();
+    if !current_text.is_empty() {
+        content_blocks.push(json!({"type": "text", "text": current_text}));
+    }
+    for (id, name, args) in &tool_call_acc {
+        if name.is_empty() {
+            continue;
+        }
+        let input: Value = serde_json::from_str(args).unwrap_or(json!({}));
+        content_blocks.push(json!({
+            "type": "tool_use",
+            "id": id,
+            "name": name,
+            "input": input,
+        }));
+    }
+
+    Ok(TurnResult { stop_reason, content_blocks })
 }
 
 // ---------------------------------------------------------------------------
@@ -379,24 +640,50 @@ pub async fn run_agent_stream<F>(
 where
     F: Fn(AgentStreamEvent) + Send + Sync,
 {
-    if request.api_key.trim().is_empty() {
+    let provider = Provider::from_str(request.provider.as_deref().unwrap_or("anthropic"));
+
+    let base_url = request
+        .base_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| provider.default_base_url())
+        .to_string();
+
+    let model = request
+        .model
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| provider.default_model())
+        .to_string();
+
+    // Anthropic requires an API key; OpenAI-compatible may run locally without one
+    if provider == Provider::Anthropic && request.api_key.trim().is_empty() {
         callback(AgentStreamEvent::Error {
             message: "Anthropic API key is not configured. Please add it in Settings.".to_string(),
         });
         return Ok(());
     }
 
-    let model = request
-        .model
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_MODEL);
-
     let client = reqwest::Client::new();
     let mut messages = request.messages.clone();
 
     for _loop_count in 0..MAX_TOOL_LOOPS {
-        let turn = match stream_one_turn(&client, &request.api_key, model, &messages, &callback).await {
+        let turn_result = match provider {
+            Provider::Anthropic => {
+                stream_one_turn_anthropic(
+                    &client, &request.api_key, &base_url, &model, &messages, &callback,
+                )
+                .await
+            }
+            Provider::OpenAI => {
+                stream_one_turn_openai(
+                    &client, &request.api_key, &base_url, &model, &messages, &callback,
+                )
+                .await
+            }
+        };
+
+        let turn = match turn_result {
             Ok(t) => t,
             Err(e) => {
                 callback(AgentStreamEvent::Error { message: e });
@@ -404,27 +691,27 @@ where
             }
         };
 
-        // Add the assistant's response to the history
+        // Append assistant response to history
         messages.push(ChatMessage {
             role: "assistant".to_string(),
             content: json!(turn.content_blocks),
         });
 
         if turn.stop_reason != "tool_use" {
-            // End turn — we're done
             callback(AgentStreamEvent::Done);
             return Ok(());
         }
 
-        // Collect all tool_use blocks and execute them
-        let tool_use_blocks: Vec<&Value> = turn
+        // Execute all tool_use blocks
+        let tool_use_blocks: Vec<Value> = turn
             .content_blocks
             .iter()
             .filter(|b| b["type"] == "tool_use")
+            .cloned()
             .collect();
 
         let mut tool_results = Vec::new();
-        for tool_block in tool_use_blocks {
+        for tool_block in &tool_use_blocks {
             let tool_id = tool_block["id"].as_str().unwrap_or("").to_string();
             let tool_name = tool_block["name"].as_str().unwrap_or("").to_string();
             let tool_input = &tool_block["input"];
@@ -456,7 +743,6 @@ where
         });
     }
 
-    // Exceeded max loops
     callback(AgentStreamEvent::Error {
         message: "Agent loop exceeded maximum iterations.".to_string(),
     });

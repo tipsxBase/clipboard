@@ -119,7 +119,7 @@ function MessageBubble({ message }: { message: AiMessage }) {
             <Search className="size-3 shrink-0" />
             {message.toolUse.status === 'running'
               ? `Searching (${message.toolUse.name.replace(/_/g, ' ')})…`
-              : message.toolUse.summary ?? 'Done'}
+              : (message.toolUse.summary ?? 'Done')}
           </div>
         )}
         {message.isStreaming && message.content && (
@@ -212,12 +212,19 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
   const [savedOk, setSavedOk] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const configRef = useRef<AppConfig>({ shortcut: '', max_history_size: 20, language: 'auto', theme: 'auto' });
+  const configRef = useRef<AppConfig>({
+    shortcut: '',
+    max_history_size: 20,
+    language: 'auto',
+    theme: 'auto',
+  });
 
   // Load config once
   useEffect(() => {
     invoke<AppConfig>('get_config')
-      .then((c) => { configRef.current = c; })
+      .then((c) => {
+        configRef.current = c;
+      })
       .catch(console.error);
   }, []);
 
@@ -260,7 +267,9 @@ export function AiChatPanel({ onClose }: AiChatPanelProps) {
     // Re-fetch config to pick up latest API key from settings
     try {
       configRef.current = await invoke<AppConfig>('get_config');
-    } catch { /* use cached */ }
+    } catch {
+      /* use cached */
+    }
     await send(text, configRef.current, messages);
   }, [input, isStreaming, send, messages]);
 

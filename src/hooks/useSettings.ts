@@ -49,6 +49,8 @@ export function useSettings() {
   >('clipboard');
   const [tempApiKey, setTempApiKey] = useState('');
   const [tempAiModel, setTempAiModel] = useState('claude-opus-4-5');
+  const [tempProvider, setTempProvider] = useState('anthropic');
+  const [tempBaseUrl, setTempBaseUrl] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [isRecordingScreenshotShortcut, setIsRecordingScreenshotShortcut] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -107,6 +109,8 @@ export function useSettings() {
     );
     setTempApiKey(nextConfig.anthropic_api_key ?? '');
     setTempAiModel(nextConfig.ai_model ?? 'claude-opus-4-5');
+    setTempProvider(nextConfig.provider ?? 'anthropic');
+    setTempBaseUrl(nextConfig.api_base_url ?? '');
   }, []);
 
   const loadConfig = useCallback(async () => {
@@ -138,6 +142,8 @@ export function useSettings() {
         screenshotSaveAction: tempScreenshotSaveAction,
         anthropicApiKey: tempApiKey || null,
         aiModel: tempAiModel || null,
+        provider: tempProvider,
+        apiBaseUrl: tempBaseUrl || null,
       });
       await loadConfig();
       setShowSettings(false);
@@ -150,6 +156,10 @@ export function useSettings() {
     loadConfig,
     showToast,
     t,
+    tempApiKey,
+    tempAiModel,
+    tempProvider,
+    tempBaseUrl,
     tempClearCollectedOnClear,
     tempClearPinnedOnClear,
     tempCompactMode,
@@ -270,6 +280,10 @@ export function useSettings() {
     setTempApiKey,
     tempAiModel,
     setTempAiModel,
+    tempProvider,
+    setTempProvider,
+    tempBaseUrl,
+    setTempBaseUrl,
     loadConfig,
     saveConfig,
     openSettings,
