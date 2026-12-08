@@ -1790,11 +1790,15 @@ pub(crate) fn install_frozen_preview(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn remove_frozen_preview(window: &objc2_app_kit::NSWindow) {
-    if let Some(preview) = window
+pub(crate) fn frozen_preview(window: &objc2_app_kit::NSWindow) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
+    window
         .contentView()
         .and_then(|content| content.viewWithTag(FROZEN_PREVIEW_TAG))
-    {
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn remove_frozen_preview(window: &objc2_app_kit::NSWindow) {
+    if let Some(preview) = frozen_preview(window) {
         preview.removeFromSuperview();
     }
 }

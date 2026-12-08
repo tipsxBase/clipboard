@@ -3,7 +3,7 @@ use crate::file_manager::FileManager;
 use crate::models::{AppConfig, CaptureResult, ClipboardItem};
 use crate::rules::RulesEngine;
 use crate::storage_paths::StoragePaths;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::menu::MenuItem;
@@ -12,10 +12,23 @@ use tauri::Wry;
 pub(crate) struct CaptureOverlayReadiness {
     pub(crate) layout_ready: bool,
     waiting: HashSet<u32>,
+    retries: HashMap<u32, String>,
     done: tokio::sync::oneshot::Sender<()>,
 }
 
 impl CaptureOverlayReadiness {
+    pub(crate) fn is_waiting(&self, screen_id: u32) -> bool {
+        self.waiting.contains(&screen_id)
+    }
+
+    pub(crate) fn expect_retry(&mut self, screen_id: u32, retry: String) -> bool {
+        if !self.is_waiting(screen_id) {
+            return false;
+        }
+        self.retries.insert(screen_id, retry);
+        true
+    }
+
     pub(crate) fn new(
         captures: &[CaptureResult],
     ) -> (Self, tokio::sync::oneshot::Receiver<()>) {
@@ -24,16 +37,21 @@ impl CaptureOverlayReadiness {
             Self {
                 layout_ready: false,
                 waiting: captures.iter().map(|capture| capture.id).collect(),
+                retries: HashMap::new(),
                 done,
             },
             receiver,
         )
     }
 
-    pub(crate) fn mark_ready(pending: &mut Option<Self>, screen_id: u32) {
+    pub(crate) fn mark_ready(pending: &mut Option<Self>, screen_id: u32, retry: Option<&str>) {
         let all_ready = pending
             .as_mut()
-            .is_some_and(|capture| capture.waiting.remove(&screen_id) && capture.waiting.is_empty());
+            .is_some_and(|capture| {
+                capture.retries.get(&screen_id).is_none_or(|expected| Some(expected.as_str()) == retry)
+                    && capture.waiting.remove(&screen_id)
+                    && capture.waiting.is_empty()
+            });
         if all_ready {
             if let Some(capture) = pending.take() {
                 let _ = capture.done.send(());

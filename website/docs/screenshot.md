@@ -29,7 +29,7 @@ Enable **Clipo** in **System Settings → Privacy & Security → Screen & System
 
 ## Implementation and verification
 
-Clipo freezes screens before showing the capture overlay. On macOS, it reuses prepared overlay windows, skips AppKit's appearance animation and keeps a native preview visible while the WebView presents its first frame. Dismissing a capture started in another app hands focus back to that app. Temporary frames are kept in the system temporary directory and cleared at the end of the capture.
+Clipo freezes screens before showing the capture overlay. On macOS, it reuses prepared overlay windows, skips AppKit's appearance animation and keeps a native preview visible while the WebView presents its first frame. Dismissing a capture started in another app hands focus back to that app. Temporary frames are kept in the system temporary directory and cleared at the end of the capture. If a capture overlay misses its readiness deadline, Clipo retries just that overlay using the same frozen image. On macOS, the retry can reveal the native preview while the WebView restarts. An overlay that still fails is discarded so the next capture can create a fresh one.
 
 Automated checks cover frame readiness, overlay reuse, annotation editing, and scrolling stitch behavior. Run desktop acceptance checks on single and multiple displays, including a Retina display, a fullscreen source app, and repeated keyboard starts and cancellations. Check the first visible frame for flicker and confirm the original app regains focus. These compositor checks need an authorized desktop session.
 

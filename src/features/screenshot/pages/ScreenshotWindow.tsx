@@ -1327,7 +1327,9 @@ function ScreenshotCaptureSession() {
             );
           });
 
-        const screenIdParam = new URLSearchParams(window.location.search).get('screen_id');
+        const captureParams = new URLSearchParams(window.location.search);
+        const screenIdParam = captureParams.get('screen_id');
+        const retry = captureParams.get('capture_retry');
         const parsedScreenId = screenIdParam === null ? NaN : Number(screenIdParam);
         currentScreenIdRef.current = Number.isFinite(parsedScreenId) ? parsedScreenId : null;
 
@@ -1350,7 +1352,10 @@ function ScreenshotCaptureSession() {
           try {
             await loadCapture(capture, () => !disposed);
             if (disposed) return;
-            await invoke('capture_overlay_ready', { framePath: capture.path });
+            await invoke('capture_overlay_ready', {
+              framePath: capture.path,
+              ...(retry === null ? {} : { retry }),
+            });
           } catch (error) {
             loadedCapturePathRef.current = null;
             throw error;

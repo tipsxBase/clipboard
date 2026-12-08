@@ -305,12 +305,32 @@ mod screenshot_selection_tests {
         let (pending, mut rendered) = CaptureOverlayReadiness::new(&[first, second]);
         let mut pending = Some(pending);
         for screen_id in [1, 1, 3] {
-            CaptureOverlayReadiness::mark_ready(&mut pending, screen_id);
+            CaptureOverlayReadiness::mark_ready(&mut pending, screen_id, None);
             assert_eq!(rendered.try_recv(), Err(TryRecvError::Empty));
         }
-        CaptureOverlayReadiness::mark_ready(&mut pending, 2);
+        assert!(pending.as_mut().unwrap().expect_retry(2, "retry-2".to_string()));
+        CaptureOverlayReadiness::mark_ready(&mut pending, 2, None);
+        assert_eq!(rendered.try_recv(), Err(TryRecvError::Empty));
+        CaptureOverlayReadiness::mark_ready(&mut pending, 2, Some("retry-2"));
         assert_eq!(rendered.try_recv(), Ok(()));
         assert!(pending.is_none());
+    }
+
+    #[tokio::test]
+    async fn screenshot_retries_when_a_reused_overlay_misses_readiness() {
+        use std::time::Duration;
+
+        let (send, mut rendered) = tokio::sync::oneshot::channel();
+        let completed = wait_for_overlay_readiness(&mut rendered, Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(!completed);
+
+        // A reload can acknowledge the original frozen frames.
+        send.send(()).unwrap();
+        assert!(wait_for_overlay_readiness(&mut rendered, Duration::ZERO)
+            .await
+            .unwrap());
     }
 
     #[test]
@@ -643,7 +663,7 @@ pub async fn start_capture(
         if captures.is_empty() {
             return Err("No screens captured".to_string());
         }
-        let (pending, rendered) = crate::state::CaptureOverlayReadiness::new(&captures);
+        let (pending, mut rendered) = crate::state::CaptureOverlayReadiness::new(&captures);
         *state
             .pending_capture_overlays
             .lock()
@@ -737,10 +757,18 @@ pub async fn start_capture(
             .map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
         prepare_capture_previews(&app, &captures).await;
-        tokio::time::timeout(std::time::Duration::from_secs(8), rendered)
-            .await
-            .map_err(|_| "The screenshot overlays did not finish loading.".to_string())?
-            .map_err(|_| "The screenshot session ended before the overlays were ready.".to_string())?;
+        use std::time::Duration;
+        if !wait_for_overlay_readiness(&mut rendered, Duration::from_millis(1500)).await? {
+            let pending_overlays = pending_capture_windows(&state, &overlays);
+            reload_capture_overlays(&app, pending_overlays).await?;
+            if !wait_for_overlay_readiness(&mut rendered, Duration::from_secs(5)).await? {
+                for (_, window) in pending_capture_windows(&state, &overlays) {
+                    // A broken prewarmed window should not poison the next capture.
+                    let _ = window.destroy();
+                }
+                return Err("The screenshot overlays did not finish loading after a retry.".to_string());
+            }
+        }
         let focus = overlays
             .iter()
             .find(|(id, _)| Some(*id) == preferred)
@@ -777,6 +805,76 @@ pub async fn start_capture(
         track_capture_pointer(app, state.current_captures.clone(), captures[0].path.clone());
     }
     Ok(())
+}
+
+async fn wait_for_overlay_readiness(
+    rendered: &mut tokio::sync::oneshot::Receiver<()>,
+    deadline: std::time::Duration,
+) -> Result<bool, String> {
+    match tokio::time::timeout(deadline, rendered).await {
+        Ok(Ok(())) => Ok(true),
+        Ok(Err(_)) => Err("The screenshot session ended before the overlays were ready.".to_string()),
+        Err(_) => Ok(false),
+    }
+}
+
+fn pending_capture_windows(
+    state: &AppState,
+    overlays: &[(u32, tauri::WebviewWindow)],
+) -> Vec<(u32, tauri::WebviewWindow)> {
+    let Ok(pending) = state.pending_capture_overlays.lock() else {
+        return Vec::new();
+    };
+    let Some(pending) = pending.as_ref() else {
+        return Vec::new();
+    };
+    overlays
+        .iter()
+        .filter(|(id, _)| pending.is_waiting(*id))
+        .cloned()
+        .collect()
+}
+
+async fn reload_capture_overlays(
+    app: &tauri::AppHandle,
+    overlays: Vec<(u32, tauri::WebviewWindow)>,
+) -> Result<(), String> {
+    let (send, reloaded) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        for (id, window) in overlays {
+            let retry = Local::now().timestamp_nanos_opt().unwrap_or_default().to_string();
+            let state = window.state::<AppState>();
+            let still_waiting = state.pending_capture_overlays.lock().is_ok_and(|mut pending| {
+                pending.as_mut().is_some_and(|pending| pending.expect_retry(id, retry.clone()))
+            });
+            if !still_waiting {
+                continue;
+            }
+            log::warn!("Screenshot overlay for display {id} missed its readiness deadline; reloading");
+            #[cfg(target_os = "macos")]
+            let _ = with_capture_ns_window(&window, |native| {
+                // WebKit can defer hidden work. Only order the overlay front if
+                // a native frozen image covers it, leaving focus and input alone.
+                if crate::screenshot::frozen_preview(native).is_some() {
+                    native.setIgnoresMouseEvents(true);
+                    native.orderFrontRegardless();
+                }
+            });
+            let retry_navigation = window.url().and_then(|mut url| {
+                url.set_query(None);
+                url.query_pairs_mut()
+                    .append_pair("screen_id", &id.to_string())
+                    .append_pair("capture_retry", &retry);
+                window.navigate(url)
+            });
+            if let Err(error) = retry_navigation {
+                log::warn!("Could not reload screenshot overlay for display {id}: {error}");
+            }
+        }
+        let _ = send.send(());
+    })
+    .map_err(|error| error.to_string())?;
+    reloaded.await.map_err(|error| error.to_string())
 }
 
 // The focused WebView is not a reliable source of hover events on other displays.
@@ -842,6 +940,7 @@ pub fn capture_overlay_ready(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     frame_path: &str,
+    retry: Option<&str>,
 ) -> Result<(), String> {
     let screen_id = window
         .label()
@@ -858,7 +957,7 @@ pub fn capture_overlay_ready(
         .pending_capture_overlays
         .lock()
         .map_err(|error| error.to_string())?;
-    crate::state::CaptureOverlayReadiness::mark_ready(&mut pending, screen_id);
+    crate::state::CaptureOverlayReadiness::mark_ready(&mut pending, screen_id, retry);
     Ok(())
 }
 
@@ -1139,7 +1238,10 @@ async fn show_capture_overlays(
                 {
                     // Order every display before taking keyboard focus on one.
                     // Tao's show() makes each window key as it comes onscreen.
-                    with_capture_ns_window(window, |native| native.orderFrontRegardless())?;
+                    with_capture_ns_window(window, |native| {
+                        native.setIgnoresMouseEvents(false);
+                        native.orderFrontRegardless();
+                    })?;
                 }
                 #[cfg(not(target_os = "macos"))]
                 window.show()?;

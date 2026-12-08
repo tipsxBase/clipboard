@@ -168,6 +168,15 @@ it('signals overlay readiness only after the frozen pixels reach the canvas', as
   expect(invoke).toHaveBeenCalledWith('capture_overlay_ready', { framePath: capture.path });
 });
 
+it('identifies the new document when an overlay reloads during startup', async () => {
+  window.history.replaceState(null, '', '/?screen_id=1&capture_retry=retry-1');
+  await showCapture();
+  expect(invoke).toHaveBeenCalledWith('capture_overlay_ready', {
+    framePath: capture.path,
+    retry: 'retry-1',
+  });
+});
+
 it('acknowledges the visible frame only after the native window is presented', async () => {
   await showCapture();
   expect(invoke).not.toHaveBeenCalledWith('capture_overlay_painted', expect.anything());
