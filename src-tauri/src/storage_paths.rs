@@ -3,28 +3,35 @@ use std::path::PathBuf;
 
 /// Unified storage path abstraction.
 ///
-/// All persistent data lives under a single root (`~/.clipboard-manager`).
+/// All persistent data lives under a single root (`~/.clipo`).
 /// Temporary screenshot cache uses the system temp directory.
 pub struct StoragePaths {
-    /// Long-term data root: `~/.clipboard-manager`
+    /// Long-term data root: `~/.clipo`
     root: PathBuf,
-    /// Temporary screenshot cache: `{temp_dir}/clipboard-manager-screenshots`
+    /// Temporary screenshot cache: `{temp_dir}/clipo-screenshots`
     temp_screenshot_dir: PathBuf,
 }
 
 impl StoragePaths {
     /// Create a new `StoragePaths` from the user's HOME directory.
+    /// If the legacy `~/.clipboard-manager` directory exists and `~/.clipo` does not,
+    /// it will be automatically migrated (renamed) on first run.
     pub fn new() -> Self {
-        let root = home::home_dir()
-            .map(|h| h.join(".clipboard-manager"))
-            .or_else(|| {
-                std::env::var_os("USERPROFILE")
-                    .map(PathBuf::from)
-                    .map(|h| h.join(".clipboard-manager"))
-            })
-            .unwrap_or_else(|| PathBuf::from(".clipboard-manager"));
+        let home = home::home_dir().or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
 
-        let temp_screenshot_dir = std::env::temp_dir().join("clipboard-manager-screenshots");
+        let root = home
+            .map(|h| {
+                let new_path = h.join(".clipo");
+                let old_path = h.join(".clipboard-manager");
+                // Migrate legacy directory on first run
+                if !new_path.exists() && old_path.exists() {
+                    let _ = fs::rename(&old_path, &new_path);
+                }
+                new_path
+            })
+            .unwrap_or_else(|| PathBuf::from(".clipo"));
+
+        let temp_screenshot_dir = std::env::temp_dir().join("clipo-screenshots");
 
         Self {
             root,
@@ -57,6 +64,10 @@ impl StoragePaths {
     /// Path to `clipboard.clipdb`.
     pub fn db_path(&self) -> PathBuf {
         self.root.join("clipboard.clipdb")
+    }
+
+    pub fn opencode_dir(&self) -> PathBuf {
+        self.root.join("opencode")
     }
 
     /// Path to `secret.key`.

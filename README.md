@@ -58,6 +58,12 @@ The built-in screenshot tool allows you to capture, annotate, and save screensho
 - **OCR (Image Preview)**: In preview mode, click the "Extract Text" button to copy text from image.
 - **Close / Back**: `Esc`
 
+### Chat
+
+Open Chat in the left sidebar. Desktop builds include OpenCode and use your Clipo model settings. OpenCode saves conversations and messages in a private SQLite database under Clipo's data directory. It can search knowledge notes and non-sensitive clipboard text. Writing a note or the system clipboard requires confirmation in chat.
+
+When using a hosted model, messages and tool results needed for the conversation are sent to that model provider. The bundled Apple Silicon build requires macOS 13 or later. A desktop build downloads and verifies the pinned OpenCode archive on the first build for each target.
+
 ### Data Storage
 
 Your clipboard history and settings are stored locally in:

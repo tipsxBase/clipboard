@@ -11,6 +11,10 @@ pub fn create_tray_menu(app: &tauri::AppHandle) -> Result<Menu<Wry>, String> {
         .map_err(|e| e.to_string())?;
     menu.append(&show_item).map_err(|e| e.to_string())?;
 
+    let screenshot = MenuItem::with_id(app, "screenshot", "Screenshot…", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    menu.append(&screenshot).map_err(|e| e.to_string())?;
+
     menu.append(&PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
 
@@ -46,6 +50,9 @@ pub fn create_tray_menu(app: &tauri::AppHandle) -> Result<Menu<Wry>, String> {
 
     // Save version_item to state for later updates
     let state = app.state::<AppState>();
+    if let Ok(mut screenshot_item) = state.screenshot_item.lock() {
+        *screenshot_item = Some(screenshot);
+    }
     if let Ok(mut version_item_state) = state.version_item.lock() {
         *version_item_state = Some(update_item.clone());
     }

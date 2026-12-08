@@ -6,9 +6,10 @@ import type {
   ScaleFactor,
   SelectionRect,
   Shape,
+  TextDraft,
   ToolType,
 } from '../lib/screenshot/types';
-import { CommandQueue, DrawCommand } from '../lib/screenshot/commands';
+import { CommandQueue, ShapesCommand } from '../lib/screenshot/commands';
 import { ToolManager } from '../lib/screenshot/tools/ToolManager';
 import {
   BackgroundRenderer,
@@ -47,7 +48,7 @@ interface ScreenshotStore {
   screenshotSaveAction: 'clipboard' | 'file' | 'both';
 
   // ---------- 鼠标 / 放大镜 ----------
-  mousePos: Point; // 逻辑像素
+  mousePos: Point | null; // 逻辑像素
   pixelColor: PixelColor;
 
   // ---------- Canvas 引用（不触发 re-render，使用 ref 机制） ----------
@@ -68,7 +69,7 @@ interface ScreenshotStore {
   magnifierRenderer: MagnifierRenderer | null;
 
   // ---------- 文字输入弹窗 ----------
-  textInput: { pos: Point; config: DrawingConfig } | null;
+  textInput: TextDraft | null;
 
   // ============================================================
   // Actions
@@ -99,6 +100,7 @@ interface ScreenshotStore {
   addShape: (shape: Shape) => void;
   setShapes: (shapes: Shape[]) => void;
   updateShape: (id: string, updater: (shape: Shape) => Shape) => void;
+  commitShapeUpdate: (id: string, before: Shape) => void;
   removeShape: (id: string) => void;
 
   // 历史
@@ -110,6 +112,8 @@ interface ScreenshotStore {
   // 绘图配置
   setStrokeColor: (color: string) => void;
   setStrokeWidth: (width: number) => void;
+  setFontSize: (size: number) => void;
+  setFilled: (filled: boolean) => void;
 
   // 导出配置
   setScreenshotFormat: (fmt: 'png' | 'jpeg' | 'webp') => void;
@@ -117,14 +121,14 @@ interface ScreenshotStore {
   setScreenshotSaveAction: (action: 'clipboard' | 'file' | 'both') => void;
 
   // 鼠标 / 放大镜
-  setMousePos: (pos: Point) => void;
+  setMousePos: (pos: Point | null) => void;
   setPixelColor: (color: PixelColor) => void;
 
   // 绘制状态
   setIsDrawing: (v: boolean) => void;
 
   // 文字输入
-  setTextInput: (v: { pos: Point; config: DrawingConfig } | null) => void;
+  setTextInput: (v: TextDraft | null) => void;
   completeTextInput: (text: string) => void;
 
   // 渲染触发
@@ -171,7 +175,7 @@ export const useScreenshotStore = create<ScreenshotStore>()((set, get) => ({
   screenshotQuality: 90,
   screenshotSaveAction: 'clipboard',
 
-  mousePos: { x: 0, y: 0 },
+  mousePos: null,
   pixelColor: { r: 0, g: 0, b: 0, hex: '#000000' },
 
   bgCanvas: null,
@@ -224,17 +228,10 @@ export const useScreenshotStore = create<ScreenshotStore>()((set, get) => ({
   },
 
   addShape: (shape) => {
-    const { shapes, commandQueue, annotationRenderer, annotationCanvas, bgCanvas, toolManager } =
-      get();
-    const command = new DrawCommand(shapes, shape, () => {
-      if (annotationRenderer && annotationCanvas) {
-        annotationRenderer.renderNow(() => {
-          toolManager.renderShapes(annotationRenderer.context, shapes, bgCanvas ?? undefined);
-        });
-      }
-    });
-    commandQueue.execute(command);
-    set({ shapes: [...shapes] }); // 触发重渲染
+    const { shapes, commandQueue } = get();
+    commandQueue.execute(
+      new ShapesCommand(shapes, [...shapes, shape], (next) => set({ shapes: next }))
+    );
   },
 
   setShapes: (shapes) => set({ shapes }),
@@ -242,38 +239,54 @@ export const useScreenshotStore = create<ScreenshotStore>()((set, get) => ({
   updateShape: (id, updater) =>
     set((s) => ({ shapes: s.shapes.map((sh) => (sh.id === id ? updater(sh) : sh)) })),
 
-  removeShape: (id) => set((s) => ({ shapes: s.shapes.filter((sh) => sh.id !== id) })),
+  commitShapeUpdate: (id, before) => {
+    const { shapes, commandQueue } = get();
+    const after = shapes.find((shape) => shape.id === id);
+    if (!after || JSON.stringify(before) === JSON.stringify(after)) return;
+
+    const beforeShapes = shapes.map((shape) => (shape.id === id ? before : shape));
+    commandQueue.execute(new ShapesCommand(beforeShapes, shapes, (next) => set({ shapes: next })));
+  },
+
+  removeShape: (id) => {
+    const { shapes, commandQueue } = get();
+    const nextShapes = shapes.filter((shape) => shape.id !== id);
+    if (nextShapes.length === shapes.length) return;
+    commandQueue.execute(new ShapesCommand(shapes, nextShapes, (next) => set({ shapes: next })));
+  },
 
   undo: () => {
-    const { commandQueue, shapes, annotationRenderer, annotationCanvas, bgCanvas, toolManager } =
-      get();
-    if (commandQueue.undo()) {
-      if (annotationRenderer && annotationCanvas) {
-        toolManager.renderShapes(annotationRenderer.context, shapes, bgCanvas ?? undefined);
-      }
-      set({ shapes: [...shapes] });
-    }
+    get().commandQueue.undo();
   },
 
   redo: () => {
-    const { commandQueue, shapes, annotationRenderer, annotationCanvas, bgCanvas, toolManager } =
-      get();
-    if (commandQueue.redo()) {
-      if (annotationRenderer && annotationCanvas) {
-        toolManager.renderShapes(annotationRenderer.context, shapes, bgCanvas ?? undefined);
-      }
-      set({ shapes: [...shapes] });
-    }
+    get().commandQueue.redo();
   },
 
   canUndo: () => get().commandQueue.canUndo(),
   canRedo: () => get().commandQueue.canRedo(),
 
   setStrokeColor: (color) =>
-    set((s) => ({ drawingConfig: { ...s.drawingConfig, strokeColor: color } })),
+    set((s) => ({
+      drawingConfig: {
+        ...s.drawingConfig,
+        strokeColor: color,
+        fillColor: s.drawingConfig.fillColor === 'transparent' ? 'transparent' : color,
+      },
+    })),
 
   setStrokeWidth: (width) =>
     set((s) => ({ drawingConfig: { ...s.drawingConfig, strokeWidth: width } })),
+
+  setFontSize: (fontSize) => set((s) => ({ drawingConfig: { ...s.drawingConfig, fontSize } })),
+
+  setFilled: (filled) =>
+    set((s) => ({
+      drawingConfig: {
+        ...s.drawingConfig,
+        fillColor: filled ? s.drawingConfig.strokeColor : 'transparent',
+      },
+    })),
 
   setScreenshotFormat: (fmt) => set({ screenshotFormat: fmt }),
   setScreenshotQuality: (q) => set({ screenshotQuality: q }),
@@ -287,15 +300,19 @@ export const useScreenshotStore = create<ScreenshotStore>()((set, get) => ({
   setTextInput: (v) => set({ textInput: v }),
 
   completeTextInput: (text) => {
-    const { textInput, toolManager, addShape, drawingConfig } = get();
-    if (!textInput || !text.trim()) {
-      set({ textInput: null });
-      return;
-    }
-    const textTool = toolManager.getTextTool();
-    const shape = textTool.completeText(text, textInput.pos, drawingConfig);
-    if (shape) {
-      addShape(shape);
+    const { textInput, toolManager, shapes, addShape, updateShape, commitShapeUpdate } = get();
+    if (textInput && text.trim()) {
+      const { original, pos, config } = textInput;
+      if (original) {
+        const before = shapes.find((shape) => shape.id === original.id && shape.type === 'text');
+        if (before) {
+          updateShape(before.id, () => ({ ...before, text }));
+          commitShapeUpdate(before.id, before);
+        }
+      } else {
+        const shape = toolManager.getTextTool().completeText(text, pos, config);
+        if (shape) addShape(shape);
+      }
     }
     set({ textInput: null });
   },
@@ -334,7 +351,7 @@ export const useScreenshotStore = create<ScreenshotStore>()((set, get) => ({
       shapes: [],
       isDrawing: false,
       drawingConfig: { ...defaultDrawingConfig },
-      mousePos: { x: 0, y: 0 },
+      mousePos: null,
       pixelColor: { r: 0, g: 0, b: 0, hex: '#000000' },
       textInput: null,
     });

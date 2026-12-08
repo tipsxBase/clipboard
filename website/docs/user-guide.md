@@ -15,57 +15,20 @@ By default, you can use the following global shortcut to summon the clipboard hi
 
 > **Tip**: You can modify this shortcut in the application settings.
 
-### Screenshot Tool
+### Screenshots and recording
 
-The built-in screenshot tool allows you to capture and annotate your screen:
+Use the [screenshot guide](./screenshot.md) for capture, annotations, automatic scrolling capture, recording, and macOS permissions.
 
-#### Taking a Screenshot
+### Clipboard history and snippets
 
-1. **Trigger Screenshot**: Use the configured shortcut or menu option to enter screenshot mode.
-2. **Select Area**: Click and drag to select the area you want to capture. You can also:
-   - **Double-click** anywhere to capture the full screen
-   - **Click once** to select a small area (will auto-expand to full screen)
-3. **Adjust Selection**: Drag the edges or corners to resize the selection area.
+Use **History** to find previously copied items and **Snippets** to create reusable text. The item menu offers actions such as copying, editing supported text, adding to a collection, and bringing selected records into chat. Use **Copy as plain text** when you want to discard formatting from a rich text item.
 
-#### Annotation Tools
+### Knowledge and chat
 
-Once you've selected an area, a toolbar will appear with the following tools:
-
-- **Rectangle** (□): Draw rectangular shapes
-- **Ellipse** (○): Draw circular/elliptical shapes
-- **Arrow** (→): Draw arrows to point at specific areas
-- **Pen** (✎): Free-hand drawing
-- **Text** (T): Add text annotations
-
-For each tool, you can customize:
-- **Color**: Choose from preset colors
-- **Line Width**: Adjust the thickness (except for text)
-
-#### Saving or Canceling
-
-- **Save**: Press `Enter` or click the checkmark (✓) button to save the screenshot to your clipboard
-- **Download**: Click the download button to save the screenshot as a file
-- **Reset**: Click the reset button to clear the selection and start over
-- **Cancel**: Press `Esc` or click the X button to exit without saving
-
-#### macOS Screen Recording Permission
-
-> **Important for macOS Users**
-
-On macOS 10.15 (Catalina) and later, apps require explicit permission to record the screen. When you first use the screenshot feature:
-
-1. macOS will display a permission dialog asking for **Screen Recording** access
-2. Click **"Allow"** to grant permission
-3. **Restart the application** for the permission to take effect
-
-If the dialog doesn't appear or you accidentally denied permission:
-
-1. Open **System Settings** (or System Preferences)
-2. Go to **Privacy & Security** > **Screen Recording**
-3. Find and check **"Clipboard Manager"** in the list
-4. **Restart the application**
-
-Without this permission, screenshots will only capture the desktop background, not other application windows.
+- **Knowledge** supports Markdown articles. Paste Markdown into layout mode to render it, or switch to Monaco source mode to edit the Markdown directly. You can generate an article summary using the configured AI model.
+- **Chat** runs through the OpenCode bundled with Clipo. Choose the provider and model in Clipo Settings. You can open or search existing conversations, queue a message during a response, and edit the last prompt in place.
+- Clipboard records and knowledge articles can be attached to chat. The built-in skills help find and verify sources or organize material into the knowledge base. Knowledge writes proposed by the assistant ask for confirmation.
+- OpenCode session data is saved in Clipo's private SQLite storage. Model requests and the context supplied to them go to the configured provider.
 
 ### List Navigation
 
@@ -84,14 +47,6 @@ To improve efficiency, we support multiple navigation methods so your hands don'
 ### Paste Stack (Queue)
 
 The Paste Stack allows you to copy multiple items and paste them in a specific order. This is extremely useful for filling out forms or moving data between applications.
-
-### New Features (2026)
-
-- **Async OCR**: Text extraction from images is now fully async on Windows/macOS, ensuring no deadlocks or database lock issues.
-- **History Protection**: When clearing history, pinned/collected items are protected by default and a confirmation dialog is shown.
-- **Edit/Add Clipboard Items**: You can now add or edit text/code/url/email/phone items directly in the app (images not supported yet). Use the “Edit” or “Add” button in the main window.
-- **Database Reliability**: All database operations are async, so the app remains responsive even during heavy OCR or history operations.
-- **Tray & UI Sync**: Tray menu and main window always stay in sync for a seamless experience.
 
 1.  **Select Items**:
     - **Keyboard**: Navigate to an item and press `x` to select/deselect it.
@@ -153,16 +108,7 @@ There is a search box at the top of the panel. After opening the panel, type key
 
 ### Storage Location
 
-To ensure your data privacy, all data is stored locally on your device:
-
-- **macOS**: `~/.clipboard-manager/`
-- **Windows**: `C:\Users\<Username>\.clipboard-manager\`
-- **Linux**: `~/.clipboard-manager/`
-
-### Database Security
-
-- The database file is named `history.db`.
-- The database uses **AES-GCM** algorithm for encryption, and the key is stored in a local secure location. This means that even if someone obtains your database file, they cannot read its content without the key.
+Clipo stores clipboard history and knowledge in `~/.clipo/clipboard.clipdb`. The OpenCode session database lives under `~/.clipo/opencode/`. On Windows, `~` is your user profile directory. Local storage and model request processing are separate. See [Knowledge and chat](#knowledge-and-chat) for the provider behavior.
 
 ### Privacy Settings
 

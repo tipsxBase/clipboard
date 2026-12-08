@@ -4,13 +4,13 @@
 <dict>
     <!-- Application Information -->
     <key>CFBundleName</key>
-    <string>Clipboard Manager</string>
+    <string>Clipo</string>
     
     <key>CFBundleDisplayName</key>
-    <string>Clipboard Manager</string>
+    <string>Clipo</string>
     
     <key>CFBundleIdentifier</key>
-    <string>com.dmxn.cliboard</string>
+    <string>com.dmxn.clipo</string>
     
     <!-- Screen Recording Permission -->
     <key>NSScreenCaptureDescription</key>

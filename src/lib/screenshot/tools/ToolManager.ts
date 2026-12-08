@@ -5,6 +5,7 @@ import { EllipseTool } from './EllipseTool';
 import { ArrowTool } from './ArrowTool';
 import { PenTool } from './PenTool';
 import { TextTool } from './TextTool';
+import { NumberTool } from './NumberTool';
 import { BlurTool } from './BlurTool';
 import { MosaicTool } from './MosaicTool';
 
@@ -18,6 +19,7 @@ export class ToolManager {
     this.tools.set('arrow', new ArrowTool());
     this.tools.set('pen', new PenTool());
     this.tools.set('text', new TextTool());
+    this.tools.set('number', new NumberTool());
     this.tools.set('blur', new BlurTool());
     this.tools.set('mosaic', new MosaicTool());
   }

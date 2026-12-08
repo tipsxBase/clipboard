@@ -9,26 +9,22 @@ export interface Command {
 }
 
 /**
- * 绘制命令 - 添加一个 Shape
+ * Shape 快照命令。所有新增、删除和最终变换都通过同一个命令保存前后状态，
+ * 避免命令持有已被 Zustand 替换掉的数组引用。
  */
-export class DrawCommand implements Command {
+export class ShapesCommand implements Command {
   constructor(
-    private shapes: Shape[],
-    private newShape: Shape,
-    private onRender: () => void
+    private before: Shape[],
+    private after: Shape[],
+    private apply: (shapes: Shape[]) => void
   ) {}
 
   execute(): void {
-    this.shapes.push(this.newShape);
-    this.onRender();
+    this.apply([...this.after]);
   }
 
   undo(): void {
-    const index = this.shapes.indexOf(this.newShape);
-    if (index !== -1) {
-      this.shapes.splice(index, 1);
-    }
-    this.onRender();
+    this.apply([...this.before]);
   }
 }
 

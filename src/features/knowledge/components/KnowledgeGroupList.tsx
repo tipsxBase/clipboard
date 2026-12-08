@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import type { KnowledgeGroup } from '@/types';
-import type { KnowledgeGroupFilter } from '../hooks/useKnowledge';
+type KnowledgeGroupFilter = 'all' | 'ungrouped' | 'archived' | { groupId: number };
 
 const ICON_MAP: Record<string, React.ElementType> = {
   folder: Folder,

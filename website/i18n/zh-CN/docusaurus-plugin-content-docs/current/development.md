@@ -1,5 +1,5 @@
 ---
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # 开发指南
@@ -11,9 +11,9 @@ sidebar_position: 4
 本项目采用现代化的技术栈构建，兼顾性能与开发体验：
 
 - **核心框架**: [Tauri v2](https://v2.tauri.app/) (Rust + Webview)
-- **前端框架**: [Vue 3](https://vuejs.org/) + TypeScript
+- **前端框架**: [React 19](https://react.dev/) + TypeScript
 - **样式方案**: [Tailwind CSS v4](https://tailwindcss.com/)
-- **UI 组件库**: [Radix Vue](https://www.radix-vue.com/) + [Lucide Icons](https://lucide.dev/)
+- **UI 组件库**: [Radix UI](https://www.radix-ui.com/) + [Lucide Icons](https://lucide.dev/)
 - **数据库**: SQLite (通过 `rusqlite` 驱动)
 
 ## 环境准备
@@ -86,3 +86,9 @@ pnpm tauri build
 1.  代码通过了类型检查 (`vue-tsc --noEmit`)。
 2.  Rust 代码通过了编译 (`cargo check`)。
 3.  保持代码风格一致。
+
+## 运行与验证
+
+- Rust 构建会准备对应平台的 OpenCode 可执行文件。聊天调用 OpenCode 原生接口，使用 Clipo 私有 SQLite，会话中注册 Clipo 的工具和两个内置 Skill。
+- Monaco 源码模式和排版模式共用 Markdown 保存逻辑。
+- 在项目根目录运行 `pnpm build`、`pnpm exec vitest run --dir src` 和 `cargo test --manifest-path src-tauri/Cargo.toml`。截图切换和系统权限需在 `pnpm tauri dev` 中复测，见[截图指南](./screenshot.md)。

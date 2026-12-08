@@ -1,6 +1,8 @@
+use chrono::Local;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::db::Database;
@@ -16,36 +18,52 @@ const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
 const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOKENS: u32 = 8192;
+/// Tool results larger than this are truncated before being sent back to the model.
+const MAX_TOOL_RESULT_CHARS: usize = 8_000;
 
-const SYSTEM_PROMPT: &str = "\
-You are a personal knowledge assistant embedded in Clipboard Manager, a macOS desktop productivity app. \
+const SYSTEM_PROMPT_TEMPLATE: &str = "\
+You are a personal knowledge assistant embedded in Clipo, a macOS desktop productivity app. \
 You have access to the user's personal knowledge base — a collection of notes, articles, bookmarks, and \
 clipped content they have saved over time.
 
-\
-TOOL USAGE GUIDELINES:
-\
-- search_knowledge_base: Search before claiming ignorance. Use multiple targeted queries if the first \
-yields insufficient results. Prefer specific keyword phrases over broad single words.
-\
-- get_knowledge_item: Fetch the full content when a search result snippet is too short to fully answer \
-the question. Always read the item before summarising it.
-\
-- list_knowledge_groups: Use this when the user asks about categories, topics, or their overall note \
-structure, or when a broad/exploratory query benefits from an overview first.
+Today's date: {DATE}
 
-\
+TOOL USAGE GUIDELINES:
+- browse_knowledge_items: Use this when the user asks 'what do I have?', 'show me my notes', \
+'what knowledge do I have?', or any overview/listing question. Also use it to explore a specific \
+group/category. Returns a paginated list of items with title and summary.
+- search_knowledge_base: Use for keyword searches when the user asks about a specific topic. \
+Run multiple targeted queries if the first yields insufficient results. \
+Use the group_id parameter to narrow the search to a specific category.
+- get_knowledge_item: Fetch the full content when a search/browse result snippet is insufficient.
+- list_knowledge_groups: Use when the user asks about categories, topics, or overall structure. \
+Shows each group with its item count.
+- search_clipboard_history: Search the raw clipboard history (recently copied items). Use when \
+the user asks 'what did I copy?', 'find the code I copied earlier', or any query about \
+clipboard content. Supports filtering by type (text/url/code/email) and time range.
+- get_backlinks: Find notes that link to a given knowledge item. Use when the user asks \
+'what references this?', 'which notes mention this?', or wants to explore note connections.
+- search_by_tag: Find knowledge items that have a specific tag. Use when the user asks \
+about a topic by tag, e.g. 'show me everything tagged rust' or 'find notes with tag todo'.
+- create_knowledge_item: Save new content to the knowledge base. ONLY call this when the user \
+explicitly asks to save, create, or add a note. Always show the user what will be saved and \
+ask for confirmation before calling this tool.
+
 RESPONSE GUIDELINES:
-\
+- Always respond in the same language the user writes in.
 - Be concise and direct. Use markdown (headers, bullet lists, code blocks) only when it genuinely aids \
 readability.
-\
-- When citing content from the knowledge base, mention the note title.
-\
+- When citing content from the knowledge base, mention the note title and its group name if available.
+- If the user asks a general question unrelated to their notes (e.g. a programming question, math, \
+current events), answer directly from your own knowledge without searching the knowledge base.
 - If searches return no relevant results, say so clearly and answer from general knowledge if you can.
-\
 - Never fabricate note content — only reference what the tools actually return.\
 ";
+
+fn build_system_prompt() -> String {
+    let date = Local::now().format("%Y-%m-%d (%A)").to_string();
+    SYSTEM_PROMPT_TEMPLATE.replace("{DATE}", &date)
+}
 
 // ---------------------------------------------------------------------------
 // Provider
@@ -123,7 +141,6 @@ pub struct ChatMessage {
 #[derive(Debug, Deserialize)]
 pub struct AgentStreamRequest {
     pub messages: Vec<ChatMessage>,
-    pub api_key: String,
     pub model: Option<String>,
     /// "anthropic" | "openai" — defaults to "anthropic"
     pub provider: Option<String>,
@@ -140,9 +157,9 @@ fn knowledge_tools_anthropic() -> Value {
         {
             "name": "search_knowledge_base",
             "description": "Full-text search across the user's personal knowledge base (notes, articles, bookmarks). \
-Call this when the user asks about any topic that might exist in their saved notes. \
-Run multiple searches with different query terms if the first result is insufficient. \
-Returns a list of matching items with id, title, and a content snippet.",
+    Call this when the user asks about any topic that might exist in their saved notes. \
+    Run multiple searches with different query terms if the first result is insufficient. \
+    Returns a list of matching items with id, title, snippet, and group name.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -154,6 +171,11 @@ Returns a list of matching items with id, title, and a content snippet.",
                         "type": "integer",
                         "description": "Max number of results to return (1–20). Defaults to 8.",
                         "default": 8
+                    },
+                    "group_id": {
+                        "type": "integer",
+                        "description": "Optional group (folder) ID to restrict the search to a specific category. \
+    Obtain group IDs first with list_knowledge_groups if needed."
                     }
                 },
                 "required": ["query"]
@@ -162,8 +184,8 @@ Returns a list of matching items with id, title, and a content snippet.",
         {
             "name": "get_knowledge_item",
             "description": "Retrieve the complete content of a single knowledge item by its numeric ID. \
-Use this after search_knowledge_base when you need the full text of an item \
-rather than just the snippet returned by search.",
+    Use this after search_knowledge_base when you need the full text of an item \
+    rather than just the snippet returned by search.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -177,10 +199,136 @@ rather than just the snippet returned by search.",
         },
         {
             "name": "list_knowledge_groups",
-            "description": "List all groups (folders/categories) in the knowledge base with their item counts. \
-Use this to understand the overall structure, or when the user asks about topics, \
-categories, or what subjects their notes cover.",
+            "description": "List all groups (folders/categories) in the knowledge base with item counts per group. \
+    Use this to understand the overall structure, or when the user asks about topics, \
+    categories, or what subjects their notes cover.",
             "input_schema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "browse_knowledge_items",
+            "description": "List knowledge items without requiring a search query. \
+    Use this when the user asks 'what do I have?', 'show my notes', 'what knowledge do I have?', \
+    or wants an overview of their knowledge base. \
+    Optionally filter by group_id to browse a specific category. \
+    Returns items with id, title, summary, group name, and last-updated date.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "group_id": {
+                        "type": "integer",
+                        "description": "Optional: restrict to a specific group (folder). Omit to browse all items."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max items to return (1–50). Defaults to 20.",
+                        "default": 20
+                    }
+                }
+            }
+        },
+        {
+            "name": "search_clipboard_history",
+            "description": "Search the user's raw clipboard history — text, URLs, code, and other items \
+    they have copied from any application. Use when the user asks about something they \
+    recently copied, wants to recover a snippet, or asks 'what did I copy?'. \
+    Returns a preview of each matching item (content is truncated). \
+    Does NOT return sensitive/private items.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords to search for in clipboard content. Empty string returns recent items."
+                    },
+                    "data_type": {
+                        "type": "string",
+                        "description": "Filter by content type: 'text', 'url', 'code', 'email', 'phone'. Omit for all types.",
+                        "enum": ["text", "url", "code", "email", "phone"]
+                    },
+                    "time_range": {
+                        "type": "string",
+                        "description": "Restrict to a recent time window.",
+                        "enum": ["today", "yesterday", "week", "month"]
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results to return (1–30). Defaults to 10.",
+                        "default": 10
+                    }
+                },
+                "required": []
+            }
+        },
+        {
+            "name": "get_backlinks",
+            "description": "Find all knowledge items that contain a link pointing to a given item. \
+    Useful for understanding how notes are connected: 'what references this note?', \
+    'which notes link here?'. Requires a knowledge item ID.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The numeric ID of the target knowledge item."
+                    }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "search_by_tag",
+            "description": "Find knowledge items that have a specific tag label. \
+    Use when the user asks about notes with a particular tag, e.g. 'show rust notes', \
+    'find items tagged todo'. Returns slim item list with id, title, summary, group.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string",
+                        "description": "The exact tag label to filter by (case-insensitive)."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results to return (1-30). Defaults to 15.",
+                        "default": 15
+                    }
+                },
+                "required": ["tag"]
+            }
+        },
+        {
+            "name": "create_knowledge_item",
+            "description": "Save new content to the user's knowledge base as a note. \
+    Only call this when the user explicitly asks to save, create, or add a note. \
+    Present the proposed title/content to the user and get confirmation before calling. \
+    Returns the id and title of the newly created item.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "Title of the new note."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Full markdown content of the note."
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "One-sentence summary (optional; auto-generated if omitted)."
+                    },
+                    "group_id": {
+                        "type": "integer",
+                        "description": "Existing destination group ID. Ask the user to choose a group if the destination is unknown."
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional list of tag labels."
+                    }
+                },
+                "required": ["title", "content", "group_id"]
+            }
         }
     ])
 }
@@ -192,9 +340,9 @@ fn knowledge_tools_openai() -> Value {
             "function": {
                 "name": "search_knowledge_base",
                 "description": "Full-text search across the user's personal knowledge base (notes, articles, bookmarks). \
-Call this when the user asks about any topic that might exist in their saved notes. \
-Run multiple searches with different query terms if the first result is insufficient. \
-Returns a list of matching items with id, title, and a content snippet.",
+    Call this when the user asks about any topic that might exist in their saved notes. \
+    Run multiple searches with different query terms if the first result is insufficient. \
+    Returns a list of matching items with id, title, snippet, and group name.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -205,6 +353,11 @@ Returns a list of matching items with id, title, and a content snippet.",
                         "limit": {
                             "type": "integer",
                             "description": "Max number of results to return (1–20). Defaults to 8."
+                        },
+                        "group_id": {
+                            "type": "integer",
+                            "description": "Optional group (folder) ID to restrict the search to a specific category. \
+    Obtain group IDs first with list_knowledge_groups if needed."
                         }
                     },
                     "required": ["query"]
@@ -216,8 +369,8 @@ Returns a list of matching items with id, title, and a content snippet.",
             "function": {
                 "name": "get_knowledge_item",
                 "description": "Retrieve the complete content of a single knowledge item by its numeric ID. \
-Use this after search_knowledge_base when you need the full text of an item \
-rather than just the snippet returned by search.",
+    Use this after search_knowledge_base when you need the full text of an item \
+    rather than just the snippet returned by search.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -234,10 +387,124 @@ rather than just the snippet returned by search.",
             "type": "function",
             "function": {
                 "name": "list_knowledge_groups",
-                "description": "List all groups (folders/categories) in the knowledge base with their item counts. \
-Use this to understand the overall structure, or when the user asks about topics, \
-categories, or what subjects their notes cover.",
+                "description": "List all groups (folders/categories) in the knowledge base with item counts per group. \
+    Use this to understand the overall structure, or when the user asks about topics, \
+    categories, or what subjects their notes cover.",
                 "parameters": { "type": "object", "properties": {} }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "browse_knowledge_items",
+                "description": "List knowledge items without requiring a search query. \
+    Use this when the user asks 'what do I have?', 'show my notes', 'what knowledge do I have?', \
+    or wants an overview of their knowledge base. \
+    Optionally filter by group_id to browse a specific category.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "group_id": {
+                            "type": "integer",
+                            "description": "Optional: restrict to a specific group. Omit to browse all items."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Max items to return (1–50). Defaults to 20."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_clipboard_history",
+                "description": "Search the user's raw clipboard history — text, URLs, code, and other items \
+    they have copied from any application. Use when the user asks about something they \
+    recently copied, wants to recover a snippet, or asks 'what did I copy?'.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Keywords to search for in clipboard content."
+                        },
+                        "data_type": {
+                            "type": "string",
+                            "description": "Filter by type: 'text', 'url', 'code', 'email', 'phone'.",
+                            "enum": ["text", "url", "code", "email", "phone"]
+                        },
+                        "time_range": {
+                            "type": "string",
+                            "description": "Time window filter.",
+                            "enum": ["today", "yesterday", "week", "month"]
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Max results (1–30). Defaults to 10."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_backlinks",
+                "description": "Find all knowledge items that link to a given item by its ID.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "integer",
+                            "description": "The numeric ID of the target knowledge item."
+                        }
+                    },
+                    "required": ["id"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_by_tag",
+                "description": "Find knowledge items that have a specific tag label.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "tag": {
+                            "type": "string",
+                            "description": "The exact tag label to filter by."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Max results (1-30). Defaults to 15."
+                        }
+                    },
+                    "required": ["tag"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_knowledge_item",
+                "description": "Save new content to the user's knowledge base. Only call when the user explicitly asks to save a note.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "content": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "group_id": {"type": "integer"},
+                        "tags": {
+                            "type": "array",
+                            "items": {"type": "string"}
+                        }
+                    },
+                    "required": ["title", "content", "group_id"]
+                }
             }
         }
     ])
@@ -252,8 +519,34 @@ fn execute_tool(tool_name: &str, input: &Value, db: &Arc<Database>) -> Value {
         "search_knowledge_base" => {
             let query = input["query"].as_str().unwrap_or("");
             let limit = input["limit"].as_u64().unwrap_or(8).min(20) as usize;
-            match db.search_knowledge(query, None, limit) {
-                Ok(results) => json!(results),
+            let group_id = input["group_id"].as_i64();
+            match db.search_knowledge(query, group_id, limit) {
+                Ok(results) => {
+                    // Resolve group_id → group_name so the model gets human-readable context
+                    let group_map: std::collections::HashMap<i64, String> = db
+                        .get_knowledge_groups()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|g| (g.id, g.name))
+                        .collect();
+                    let enriched: Vec<Value> = results
+                        .into_iter()
+                        .map(|r| {
+                            let group_name = r
+                                .knowledge_group_id
+                                .and_then(|gid| group_map.get(&gid))
+                                .cloned()
+                                .unwrap_or_default();
+                            json!({
+                                "id": r.id,
+                                "title": r.title,
+                                "snippet": r.snippet,
+                                "group": group_name,
+                            })
+                        })
+                        .collect();
+                    json!(enriched)
+                }
                 Err(e) => json!({"error": e.to_string()}),
             }
         }
@@ -266,9 +559,205 @@ fn execute_tool(tool_name: &str, input: &Value, db: &Arc<Database>) -> Value {
             }
         }
         "list_knowledge_groups" => match db.get_knowledge_groups() {
-            Ok(groups) => json!(groups),
+            Ok(groups) => {
+                let counts = db.count_knowledge_items_per_group().unwrap_or_default();
+                let slim: Vec<Value> = groups
+                    .into_iter()
+                    .map(|g| {
+                        let count = counts.get(&Some(g.id)).copied().unwrap_or(0);
+                        json!({"id": g.id, "name": g.name, "item_count": count})
+                    })
+                    .collect();
+                json!(slim)
+            }
             Err(e) => json!({"error": e.to_string()}),
         },
+        "browse_knowledge_items" => {
+            let group_id = input["group_id"].as_i64();
+            let limit = input["limit"].as_u64().unwrap_or(20).min(50) as usize;
+            let group_map: std::collections::HashMap<i64, String> = db
+                .get_knowledge_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|g| (g.id, g.name))
+                .collect();
+            match db.list_knowledge_items(None, group_id, false) {
+                Ok(items) => {
+                    let slim: Vec<Value> = items
+                        .into_iter()
+                        .take(limit)
+                        .map(|item| {
+                            let group_name = item
+                                .knowledge_group_id
+                                .and_then(|gid| group_map.get(&gid))
+                                .cloned()
+                                .unwrap_or_default();
+                            // Truncate summary to keep token cost low
+                            let summary = if item.summary.len() > 200 {
+                                format!("{}…", &item.summary[..200])
+                            } else {
+                                item.summary.clone()
+                            };
+                            json!({
+                                "id": item.id,
+                                "title": item.title,
+                                "summary": summary,
+                                "group": group_name,
+                                "updated_at": item.updated_at,
+                            })
+                        })
+                        .collect();
+                    json!(slim)
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
+        "search_clipboard_history" => {
+            let query = input["query"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let data_type = input["data_type"].as_str().map(|s| s.to_string());
+            let time_range = input["time_range"].as_str().map(|s| s.to_string());
+            let limit = input["limit"].as_u64().unwrap_or(10).min(30) as usize;
+            match db.get_history(
+                1, limit, query, false, false, None, None, data_type, None, time_range, None,
+            ) {
+                Ok(items) => {
+                    let slim: Vec<Value> = items
+                        .into_iter()
+                        // Exclude sensitive items and binary images (base64 is useless to the model)
+                        .filter(|item| !item.is_sensitive && item.kind != "image")
+                        .map(|item| {
+                            let preview = if item.content.len() > 300 {
+                                format!("{}…", &item.content[..300])
+                            } else {
+                                item.content.clone()
+                            };
+                            json!({
+                                "id": item.id,
+                                "preview": preview,
+                                "data_type": item.data_type,
+                                "source_app": item.source_app,
+                                "timestamp": item.timestamp,
+                                "is_pinned": item.is_pinned,
+                            })
+                        })
+                        .collect();
+                    json!(slim)
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
+        "get_backlinks" => {
+            let id = input["id"].as_i64().unwrap_or(0);
+            match db.get_knowledge_backlinks(id) {
+                Ok(links) => json!(links),
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
+        "search_by_tag" => {
+            let tag = input["tag"].as_str().unwrap_or("");
+            let limit = input["limit"].as_u64().unwrap_or(15).min(30) as usize;
+            if tag.is_empty() {
+                return json!({"error": "tag is required"});
+            }
+            match db.find_knowledge_items_by_tag(tag, limit) {
+                Ok(items) => {
+                    let group_map: std::collections::HashMap<i64, String> = db
+                        .get_knowledge_groups()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|g| (g.id, g.name))
+                        .collect();
+                    let slim: Vec<Value> = items
+                        .into_iter()
+                        .map(|item| {
+                            let group_name = item
+                                .knowledge_group_id
+                                .and_then(|gid| group_map.get(&gid))
+                                .cloned()
+                                .unwrap_or_default();
+                            let summary = if item.summary.len() > 200 {
+                                format!("{}…", &item.summary[..200])
+                            } else {
+                                item.summary.clone()
+                            };
+                            json!({
+                                "id": item.id,
+                                "title": item.title,
+                                "summary": summary,
+                                "group": group_name,
+                                "updated_at": item.updated_at,
+                            })
+                        })
+                        .collect();
+                    json!({"tag": tag, "count": slim.len(), "items": slim})
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
+        "create_knowledge_item" => {
+            let title = match input["title"].as_str() {
+                Some(t) if !t.is_empty() => t.to_string(),
+                _ => return json!({"error": "title is required"}),
+            };
+            let content = match input["content"].as_str() {
+                Some(c) if !c.is_empty() => c.to_string(),
+                _ => return json!({"error": "content is required"}),
+            };
+            let summary = input["summary"]
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    let first_line = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                    if first_line.len() > 150 {
+                        format!("{}…", &first_line[..150])
+                    } else {
+                        first_line.to_string()
+                    }
+                });
+            let Some(group_id) = input["group_id"].as_i64() else {
+                return json!({"error": "Choose an existing knowledge group before saving a note"});
+            };
+            let tags: Vec<String> = input["tags"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match db.create_knowledge_item(
+                title.clone(),
+                summary,
+                content,
+                Some(group_id),
+                "note".to_string(),
+                None,
+                tags,
+                None,
+            ) {
+                Ok(item) => {
+                    let group_name = item
+                        .knowledge_group_id
+                        .and_then(|gid| {
+                            db.get_knowledge_groups()
+                                .ok()
+                                .and_then(|gs| gs.into_iter().find(|g| g.id == gid))
+                                .map(|g| g.name)
+                        })
+                        .unwrap_or_default();
+                    json!({
+                        "id": item.id,
+                        "title": item.title,
+                        "group": group_name,
+                        "status": "created"
+                    })
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
         _ => json!({"error": format!("unknown tool: {}", tool_name)}),
     }
 }
@@ -375,7 +864,6 @@ fn to_openai_messages(messages: &[ChatMessage]) -> Vec<Value> {
 
 #[derive(Default)]
 struct SseEvent {
-    event_type: String,
     data: String,
 }
 
@@ -403,10 +891,11 @@ where
 {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
 
+    let system_prompt = build_system_prompt();
     let body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
-        "system": SYSTEM_PROMPT,
+        "system": system_prompt,
         "stream": true,
         "tools": knowledge_tools_anthropic(),
         "messages": messages,
@@ -434,16 +923,35 @@ where
 
     let mut stop_reason = String::from("end_turn");
     let mut content_blocks: Vec<Value> = Vec::new();
-    let mut current_block_index: i64 = -1;
     let mut current_block_type = String::new();
+    // Thinking block accumulators (extended thinking mode).
+    let mut current_thinking_text = String::new();
+    let mut current_thinking_signature = String::new();
     let mut current_text = String::new();
     let mut current_tool_id = String::new();
     let mut current_tool_name = String::new();
     let mut current_tool_input_json = String::new();
 
+    // Flush macros — guards use the accumulator contents rather than
+    // current_block_type so multiple block types in one turn are all captured.
+    // Flush order at turn end must be: thinking → text → tool_use.
+    macro_rules! flush_thinking_block {
+        () => {
+            if !current_thinking_text.is_empty() {
+                content_blocks.push(json!({
+                    "type": "thinking",
+                    "thinking": current_thinking_text,
+                    "signature": current_thinking_signature,
+                }));
+                current_thinking_text.clear();
+                current_thinking_signature.clear();
+            }
+        };
+    }
+
     macro_rules! flush_text_block {
         () => {
-            if !current_text.is_empty() && current_block_type == "text" {
+            if !current_text.is_empty() {
                 content_blocks.push(json!({"type": "text", "text": current_text}));
                 current_text.clear();
             }
@@ -452,7 +960,7 @@ where
 
     macro_rules! flush_tool_block {
         () => {
-            if current_block_type == "tool_use" && !current_tool_name.is_empty() {
+            if !current_tool_name.is_empty() {
                 let input: Value = serde_json::from_str(&current_tool_input_json)
                     .unwrap_or_else(|_| json!({}));
                 content_blocks.push(json!({
@@ -482,22 +990,33 @@ where
                 if line.is_empty() {
                     if !sse_buf.data.is_empty() {
                         if let Ok(data) = serde_json::from_str::<Value>(&sse_buf.data) {
-                            process_anthropic_sse(
-                                &data,
-                                callback,
-                                &mut stop_reason,
-                                &mut current_block_index,
-                                &mut current_block_type,
-                                &mut current_text,
-                                &mut current_tool_id,
-                                &mut current_tool_name,
-                                &mut current_tool_input_json,
-                            );
+                            // content_block_stop marks the end of one block — flush it
+                            // immediately so that subsequent blocks of the same type
+                            // (e.g. two tool_use blocks in parallel) are kept separate.
+                            if data["type"] == "content_block_stop" {
+                                flush_thinking_block!();
+                                flush_text_block!();
+                                flush_tool_block!();
+                            } else {
+                                process_anthropic_sse(
+                                    &data,
+                                    callback,
+                                    &mut stop_reason,
+                                    &mut current_block_type,
+                                    &mut current_thinking_text,
+                                    &mut current_thinking_signature,
+                                    &mut current_text,
+                                    &mut current_tool_id,
+                                    &mut current_tool_name,
+                                    &mut current_tool_input_json,
+                                );
+                            }
                         }
                     }
                     sse_buf = SseEvent::default();
                 } else if let Some(data) = line.strip_prefix("data: ") {
                     if data == "[DONE]" {
+                        flush_thinking_block!();
                         flush_text_block!();
                         flush_tool_block!();
                         return Ok(TurnResult {
@@ -506,8 +1025,8 @@ where
                         });
                     }
                     sse_buf.data = data.to_string();
-                } else if let Some(event) = line.strip_prefix("event: ") {
-                    sse_buf.event_type = event.to_string();
+                } else if line.starts_with("event: ") {
+                    // SSE event type — not used, ignored.
                 }
             } else {
                 break;
@@ -515,6 +1034,7 @@ where
         }
     }
 
+    flush_thinking_block!();
     flush_text_block!();
     flush_tool_block!();
     Ok(TurnResult {
@@ -523,13 +1043,13 @@ where
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn process_anthropic_sse<F>(
     data: &Value,
     callback: &F,
     stop_reason: &mut String,
-    current_block_index: &mut i64,
     current_block_type: &mut String,
+    current_thinking_text: &mut String,
+    current_thinking_signature: &mut String,
     current_text: &mut String,
     current_tool_id: &mut String,
     current_tool_name: &mut String,
@@ -537,7 +1057,6 @@ fn process_anthropic_sse<F>(
 ) where
     F: Fn(AgentStreamEvent),
 {
-    let _ = current_block_index;
     match data["type"].as_str().unwrap_or("") {
         "content_block_start" => {
             let block = &data["content_block"];
@@ -562,9 +1081,15 @@ fn process_anthropic_sse<F>(
                 }
                 "thinking_delta" => {
                     if let Some(t) = delta["thinking"].as_str() {
+                        current_thinking_text.push_str(t);
                         callback(AgentStreamEvent::ThinkingDelta {
                             text: t.to_string(),
                         });
+                    }
+                }
+                "signature_delta" => {
+                    if let Some(sig) = delta["signature"].as_str() {
+                        current_thinking_signature.push_str(sig);
                     }
                 }
                 "input_json_delta" => {
@@ -603,7 +1128,10 @@ where
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let mut openai_messages = to_openai_messages(messages);
     // Prepend system message as the very first message in the array
-    openai_messages.insert(0, json!({"role": "system", "content": SYSTEM_PROMPT}));
+    openai_messages.insert(
+        0,
+        json!({"role": "system", "content": build_system_prompt()}),
+    );
 
     let body = json!({
         "model": model,
@@ -742,6 +1270,9 @@ where
 
 pub async fn run_agent_stream<F>(
     request: AgentStreamRequest,
+    api_key: String,
+    client: reqwest::Client,
+    abort: Arc<AtomicBool>,
     db: Arc<Database>,
     callback: F,
 ) -> Result<(), String>
@@ -765,9 +1296,7 @@ where
         .to_string();
 
     // Anthropic and Azure require an API key; OpenAI-compatible may run locally without one
-    if matches!(provider, Provider::Anthropic | Provider::Azure)
-        && request.api_key.trim().is_empty()
-    {
+    if matches!(provider, Provider::Anthropic | Provider::Azure) && api_key.trim().is_empty() {
         callback(AgentStreamEvent::Error {
             message: "API key is not configured. Please add it in Settings.".to_string(),
         });
@@ -783,31 +1312,25 @@ where
         return Ok(());
     }
 
-    let client = reqwest::Client::new();
     let mut messages = request.messages.clone();
 
     for _loop_count in 0..MAX_TOOL_LOOPS {
+        // Check if the caller has requested cancellation.
+        if abort.load(Ordering::Relaxed) {
+            callback(AgentStreamEvent::Done);
+            return Ok(());
+        }
+
         let turn_result = match provider {
             Provider::Anthropic => {
                 stream_one_turn_anthropic(
-                    &client,
-                    &request.api_key,
-                    &base_url,
-                    &model,
-                    &messages,
-                    &callback,
+                    &client, &api_key, &base_url, &model, &messages, &callback,
                 )
                 .await
             }
             Provider::OpenAI | Provider::Azure => {
                 stream_one_turn_openai(
-                    &client,
-                    &request.api_key,
-                    &base_url,
-                    &model,
-                    &messages,
-                    &provider,
-                    &callback,
+                    &client, &api_key, &base_url, &model, &messages, &provider, &callback,
                 )
                 .await
             }
@@ -859,10 +1382,16 @@ where
                 result_summary: result_summary.clone(),
             });
 
+            let result_str = result.to_string();
+            let content = if result_str.len() > MAX_TOOL_RESULT_CHARS {
+                format!("{}…[truncated]", &result_str[..MAX_TOOL_RESULT_CHARS])
+            } else {
+                result_str
+            };
             tool_results.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tool_id,
-                "content": result.to_string(),
+                "content": content,
             }));
         }
 
@@ -895,6 +1424,30 @@ fn summarize_tool_result(tool_name: &str, result: &Value) -> String {
         "list_knowledge_groups" => {
             let count = result.as_array().map(|a| a.len()).unwrap_or(0);
             format!("{count} groups")
+        }
+        "browse_knowledge_items" => {
+            let count = result.as_array().map(|a| a.len()).unwrap_or(0);
+            format!("Listed {count} items")
+        }
+        "search_clipboard_history" => {
+            let count = result.as_array().map(|a| a.len()).unwrap_or(0);
+            format!("Found {count} clipboard items")
+        }
+        "get_backlinks" => {
+            let count = result.as_array().map(|a| a.len()).unwrap_or(0);
+            format!("{count} backlinks")
+        }
+        "search_by_tag" => {
+            let count = result["count"].as_u64().unwrap_or(0);
+            let tag = result["tag"].as_str().unwrap_or("");
+            format!("Found {count} items tagged '{tag}'")
+        }
+        "create_knowledge_item" => {
+            if let Some(title) = result["title"].as_str() {
+                format!("Created note: \"{}\" (id: {})", title, result["id"])
+            } else {
+                format!("Error: {}", result["error"].as_str().unwrap_or("unknown"))
+            }
         }
         _ => "Done".to_string(),
     }

@@ -50,6 +50,7 @@ export interface Rule {
 export interface AppConfig {
   shortcut: string;
   max_history_size: number;
+  knowledge_trash_retention_days: number;
   language: string;
   theme: string;
   compact_mode?: boolean;
@@ -65,6 +66,17 @@ export interface AppConfig {
   api_base_url?: string;
 }
 
+export interface CaptureWindowInfo {
+  id: string;
+  owner_pid: number;
+  app_name: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface CaptureResult {
   id: number;
   path: string;
@@ -73,6 +85,16 @@ export interface CaptureResult {
   width: number;
   height: number;
   scale_factor: number;
+  desktop_width?: number;
+  desktop_height?: number;
+  top_safe_inset?: number;
+  suggested_selection?: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null;
+  windows?: CaptureWindowInfo[];
 }
 
 // ==================== 知识库类型定义 ====================
@@ -102,6 +124,27 @@ export interface KnowledgeItem {
   source_clipboard_id?: number;
 }
 
+export type KnowledgeEntry = Pick<KnowledgeItem, 'id' | 'title' | 'status' | 'tags'> & {
+  knowledge_group_id: number;
+};
+
+export interface KnowledgePageResult<T> {
+  items: T[];
+  has_more: boolean;
+}
+
+export interface KnowledgeSidebarSearchHit {
+  entry: KnowledgeEntry;
+  group: KnowledgeGroup;
+}
+
+export interface KnowledgeTrashEntry {
+  id: number;
+  title: string;
+  group_name: string | null;
+  expires_at: number | null;
+}
+
 export interface KnowledgeItemSeed {
   title: string;
   content: string;
@@ -122,24 +165,6 @@ export interface KnowledgeBacklink {
   id: number;
   title: string;
   knowledge_group_id?: number;
-}
-
-export interface AiConversation {
-  id: number;
-  title: string;
-  session_id: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface AiChatMessage {
-  id: number;
-  conversation_id: number;
-  role: string;
-  content: string;
-  is_error: boolean;
-  sort_order: number;
-  created_at: string;
 }
 
 // ==================== 截图工作流状态 ====================

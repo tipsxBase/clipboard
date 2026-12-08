@@ -1,7 +1,8 @@
 use crate::crypto::Crypto;
 use crate::models::{
-    ClipboardItem, Collection, KnowledgeBacklink, KnowledgeGroup, KnowledgeItem,
-    KnowledgeSearchResult,
+    ClipboardItem, Collection, KnowledgeBacklink, KnowledgeEntry, KnowledgeGroup, KnowledgeItem,
+    KnowledgeOverviewEntry, KnowledgePageResult, KnowledgeSearchResult, KnowledgeSidebarSearchHit,
+    KnowledgeTitle, KnowledgeTrashEntry,
 };
 use crate::rules::{Rule, RuleAction, RuleCondition};
 use chrono::Local;
@@ -13,6 +14,350 @@ use std::sync::{Arc, Mutex};
 pub struct Database {
     conn: Mutex<Connection>,
     crypto: Arc<Crypto>,
+}
+
+#[derive(Default)]
+pub(crate) struct ClipboardTextScope<'a> {
+    pub collection: Option<&'a str>,
+    pub source_app: Option<&'a str>,
+    pub data_type: Option<&'a str>,
+    pub from: Option<&'a str>,
+    pub before: Option<&'a str>,
+}
+
+pub(crate) struct ClipboardTextEntry {
+    pub id: i64,
+    pub content: String,
+    pub timestamp: String,
+    pub title: Option<String>,
+    pub collection: Option<String>,
+    pub source_app: Option<String>,
+    pub data_type: String,
+}
+
+impl ClipboardTextEntry {
+    fn from_row(row: &rusqlite::Row<'_>) -> Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            content: row.get(1)?,
+            timestamp: row.get(2)?,
+            title: row.get(3)?,
+            collection: row.get(4)?,
+            source_app: row.get(5)?,
+            data_type: row.get(6)?,
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn creating_a_snippet_preserves_an_existing_capture_with_the_same_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        dir.path().join("db"),
+        Arc::new(Crypto::new(dir.path().join("key"))),
+    )
+    .unwrap();
+    let capture = ClipboardItem {
+        id: None,
+        content: "Reusable text".into(),
+        kind: "text".into(),
+        timestamp: "2026-12-01 09:00:00".into(),
+        is_sensitive: false,
+        is_pinned: false,
+        source_app: Some("Browser".into()),
+        data_type: "text".into(),
+        collection_id: None,
+        note: Some("Original note".into()),
+        html_content: Some("<strong>Reusable text</strong>".into()),
+        is_snippet: false,
+        screenshot_id: None,
+    };
+    let (original, _) = db.insert_item(&capture, 100).unwrap();
+    let snippet = ClipboardItem {
+        note: None,
+        html_content: None,
+        source_app: None,
+        is_snippet: true,
+        ..capture.clone()
+    };
+    let (saved, _) = db.insert_item(&snippet, 100).unwrap();
+    let saved = saved.unwrap();
+    assert_eq!(saved.id, original.unwrap().id);
+    assert!(saved.is_snippet);
+    assert_eq!(saved.note, capture.note);
+    assert_eq!(saved.html_content, capture.html_content);
+    assert_eq!(saved.source_app, capture.source_app);
+
+    let new_snippet = ClipboardItem {
+        content: "A new snippet".into(),
+        note: Some("New title".into()),
+        ..snippet
+    };
+    let (saved, _) = db.insert_item(&new_snippet, 100).unwrap();
+    let saved = db.get_item_by_id(saved.unwrap().id.unwrap()).unwrap().unwrap();
+    assert!(saved.is_snippet);
+    assert_eq!(saved.note, new_snippet.note);
+}
+
+#[cfg(test)]
+mod knowledge_group_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_pages_articles_and_searches_unloaded_groups_in_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(
+            dir.path().join("db"),
+            Arc::new(Crypto::new(dir.path().join("key"))),
+        ).unwrap();
+        let groups: Vec<_> = (1..=6).map(|index| {
+            db.create_knowledge_group(format!("Group {index}"), None, None).unwrap()
+        }).collect();
+        // New groups are placed first, so the oldest group is outside page one.
+        let visible_group = groups[5].id;
+        let hidden_group = groups[0].id;
+        for index in 1..=6 {
+            db.create_knowledge_item(
+                format!("Article {index}"), "".into(), "".into(), Some(visible_group),
+                "manual".into(), None, vec![], None,
+            ).unwrap();
+        }
+        let unseen = db.create_knowledge_item(
+            "Hidden".into(), "".into(), "预览：项目管理[附录]".into(), Some(hidden_group),
+            "manual".into(), None, vec!["专题标签".into()], None,
+        ).unwrap();
+        db.create_knowledge_item(
+            "Trash".into(), "".into(), "项目管理[附录]".into(), Some(visible_group),
+            "manual".into(), Some("archived".into()), vec![], None,
+        ).unwrap();
+
+        let first_groups = db.list_knowledge_groups_page(0, 5).unwrap();
+        assert_eq!(first_groups.items.len(), 5);
+        assert!(first_groups.has_more);
+        assert_eq!(db.list_knowledge_groups_page(5, 5).unwrap().items[0].id, hidden_group);
+        let first_entries = db.list_knowledge_entries_page(visible_group, 0, 5).unwrap();
+        let remaining_entries = db.list_knowledge_entries_page(visible_group, 5, 5).unwrap();
+        assert_eq!(first_entries.items.len(), 5);
+        assert!(first_entries.has_more);
+        assert_eq!(remaining_entries.items.len(), 1);
+        assert!(!remaining_entries.has_more);
+        assert!(!first_entries.items.iter().any(|entry| entry.id == remaining_entries.items[0].id));
+        let results = db.search_knowledge_sidebar("管理[", 0, 5).unwrap();
+        assert_eq!(results.items.len(), 1);
+        assert_eq!(results.items[0].entry.id, unseen.id);
+        assert_eq!(results.items[0].group.id, hidden_group);
+        assert_eq!(db.search_knowledge_sidebar("专题", 0, 5).unwrap().items[0].entry.id, unseen.id);
+    }
+
+    #[test]
+    fn migrates_unassigned_notes_without_changing_content_and_requires_existing_groups() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::ensure_knowledge_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO knowledge_items (title, content, status, created_at, updated_at)
+             VALUES ('Existing note', '#  Markdown', 'archived', 'created', 'updated');",
+        )
+        .unwrap();
+
+        Database::enforce_knowledge_groups(&conn).unwrap();
+        Database::enforce_knowledge_groups(&conn).unwrap();
+
+        let row: (String, String, String, String, String) = conn
+            .query_row(
+                "SELECT g.name, i.title, i.content, i.status, i.updated_at FROM knowledge_items i
+                 JOIN knowledge_groups g ON g.id = i.knowledge_group_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("默认分组".into(), "Existing note".into(), "#  Markdown".into(), "archived".into(), "updated".into()));
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_groups", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+        assert!(conn.execute_batch("INSERT INTO knowledge_items (title, created_at, updated_at) VALUES ('Invalid', '', '');").is_err());
+        assert!(conn.execute_batch("UPDATE knowledge_items SET knowledge_group_id = 999;").is_err());
+        assert!(conn.execute_batch("DELETE FROM knowledge_groups;").is_err());
+    }
+
+    #[test]
+    fn does_not_create_a_default_group_for_an_empty_library() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::ensure_knowledge_schema(&conn).unwrap();
+        Database::enforce_knowledge_groups(&conn).unwrap();
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_groups", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn sidebar_metadata_actions_preserve_article_body_and_keep_search_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let crypto = Arc::new(Crypto::new(dir.path().join("key")));
+        let db = Database::new(dir.path().join("db"), crypto).unwrap();
+        let group = db.create_knowledge_group("Group".into(), None, None).unwrap();
+        let article = db.create_knowledge_item(
+            "oldtitle".into(), "Summary".into(), "# Markdown\n\nBody text".into(),
+            Some(group.id), "clipboard".into(), None, vec!["tag".into()], Some(123),
+        ).unwrap();
+
+        assert!(db.delete_knowledge_item(article.id).is_err());
+        assert!(db.set_knowledge_item_trashed(article.id, Some(1_900_000_000)).unwrap());
+        let title = db.rename_knowledge_item(article.id, "  newtitle  ".into()).unwrap().unwrap();
+        assert_eq!(title.title, "newtitle");
+        assert!(db.search_knowledge("newtitle", None, 5).unwrap().is_empty());
+        assert_eq!(db.get_knowledge_item(article.id).unwrap().unwrap().status, "archived");
+
+        assert!(db.set_knowledge_item_trashed(article.id, None).unwrap());
+        let found = db.search_knowledge("newtitle", Some(group.id), 5).unwrap();
+        assert_eq!(found[0].id, article.id);
+        assert!(db.search_knowledge("oldtitle", None, 5).unwrap().is_empty());
+        let updated = db.get_knowledge_item(article.id).unwrap().unwrap();
+        assert_eq!(updated.status, "active");
+        assert_eq!(updated.content, article.content);
+        assert_eq!(updated.summary, article.summary);
+        assert_eq!(updated.tags, article.tags);
+        assert_eq!(updated.source_kind, article.source_kind);
+        assert_eq!(updated.source_clipboard_id, article.source_clipboard_id);
+        assert_eq!(updated.knowledge_group_id, article.knowledge_group_id);
+        assert!(db.set_knowledge_item_trashed(article.id, Some(1_900_000_000)).unwrap());
+        db.delete_knowledge_item(article.id).unwrap();
+        assert!(db.get_knowledge_item(article.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn purges_only_expired_trash_without_expiring_restored_or_legacy_articles() {
+        let dir = tempfile::tempdir().unwrap();
+        let crypto = Arc::new(Crypto::new(dir.path().join("key")));
+        let db = Database::new(dir.path().join("db"), crypto).unwrap();
+        let group = db.create_knowledge_group("Group".into(), None, None).unwrap();
+        let create = |title: &str, status| {
+            db.create_knowledge_item(
+                title.into(), String::new(), "Body".into(), Some(group.id),
+                "manual".into(), status, vec![], None,
+            ).unwrap().id
+        };
+        let now = 1_900_000_000;
+        let expired = create("expired", None);
+        let future = create("future", None);
+        let restored = create("restored", None);
+        let old = create("legacy", Some("archived".into()));
+        db.set_knowledge_item_trashed(expired, Some(now)).unwrap();
+        db.set_knowledge_item_trashed(future, Some(now + 1)).unwrap();
+        db.set_knowledge_item_trashed(restored, Some(now - 1)).unwrap();
+        db.set_knowledge_item_trashed(restored, None).unwrap();
+        assert_eq!(db.purge_expired_knowledge_trash(now).unwrap(), vec![expired]);
+        assert!(db.get_knowledge_item(expired).unwrap().is_none());
+        for id in [future, restored, old] {
+            assert!(db.get_knowledge_item(id).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn trash_retention_setting_round_trips_and_preserves_existing_deadlines() {
+        use crate::models::AppConfig;
+        use chrono::{Duration, Utc};
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("key");
+        let path = dir.path().join("db");
+        let db = Arc::new(Database::new(&path, Arc::new(Crypto::new(&key))).unwrap());
+        let group = db.create_knowledge_group("Group".into(), None, None).unwrap();
+        let make_note = |title: &str| {
+            db.create_knowledge_item(
+                title.into(), String::new(), "Markdown".into(), Some(group.id),
+                "manual".into(), None, vec![], None,
+            ).unwrap().id
+        };
+        let original = make_note("original");
+        let later = make_note("later");
+        let now = Utc::now();
+        let defaults = AppConfig::from_db(&db);
+        assert_eq!(defaults.knowledge_trash_retention_days, 30);
+        db.set_knowledge_item_trashed(original, Some(defaults.knowledge_trash_deadline(now))).unwrap();
+        AppConfig { knowledge_trash_retention_days: 7, ..defaults }.save_to_db(&db).unwrap();
+        drop(db);
+
+        let db = Arc::new(Database::new(path, Arc::new(Crypto::new(key))).unwrap());
+        let saved = AppConfig::from_db(&db);
+        assert_eq!(saved.knowledge_trash_retention_days, 7);
+        db.set_knowledge_item_trashed(later, Some(saved.knowledge_trash_deadline(now))).unwrap();
+        assert!(db.purge_expired_knowledge_trash((now + Duration::days(7)).timestamp() - 1).unwrap().is_empty());
+        assert_eq!(db.purge_expired_knowledge_trash((now + Duration::days(7)).timestamp()).unwrap(), vec![later]);
+        assert_eq!(db.purge_expired_knowledge_trash((now + Duration::days(30)).timestamp()).unwrap(), vec![original]);
+
+        for invalid in ["0", "366", "7.5", "not a number"] {
+            db.set_config_value("knowledge_trash_retention_days", invalid).unwrap();
+            assert_eq!(AppConfig::from_db(&db).knowledge_trash_retention_days, 30);
+        }
+    }
+
+    #[test]
+    fn global_trash_lists_all_groups_and_clear_only_deletes_confirmed_still_trashed_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(dir.path().join("db"), Arc::new(Crypto::new(dir.path().join("key"))))
+            .unwrap();
+        let first = db.create_knowledge_group("First".into(), None, None).unwrap();
+        let second = db.create_knowledge_group("Second".into(), None, None).unwrap();
+        let note = |title: &str, group, status| {
+            db.create_knowledge_item(
+                title.into(), String::new(), "Body".into(), Some(group), "manual".into(), status, vec![], None,
+            ).unwrap().id
+        };
+        let legacy = note("legacy", first.id, Some("archived".into()));
+        let expires = note("expires", second.id, None);
+        let active = note("active", first.id, None);
+        db.set_knowledge_item_trashed(expires, Some(1_900_000_000)).unwrap();
+
+        let listed = db.list_knowledge_trash().unwrap();
+        let legacy_entry = listed.iter().find(|entry| entry.id == legacy).unwrap();
+        let expires_entry = listed.iter().find(|entry| entry.id == expires).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(legacy_entry.group_name.as_deref(), Some("First"));
+        assert_eq!(legacy_entry.expires_at, None);
+        assert_eq!(expires_entry.group_name.as_deref(), Some("Second"));
+        assert_eq!(expires_entry.expires_at, Some(1_900_000_000));
+        assert_eq!(db.list_knowledge_entries().unwrap().iter().map(|entry| entry.id).collect::<Vec<_>>(), vec![active]);
+
+        let newly_trashed = note("new", first.id, Some("archived".into()));
+        db.set_knowledge_item_trashed(expires, None).unwrap();
+        assert_eq!(db.clear_knowledge_trash(&[legacy, expires, active, legacy]).unwrap(), vec![legacy]);
+        assert!(db.get_knowledge_item(legacy).unwrap().is_none());
+        assert!(db.get_knowledge_item(active).unwrap().is_some());
+        assert_eq!(db.get_knowledge_item(expires).unwrap().unwrap().knowledge_group_id, Some(second.id));
+        assert_eq!(db.list_knowledge_trash().unwrap()[0].id, newly_trashed);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn removes_only_the_legacy_knowledge_chat_tables() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("fixture.sqlite");
+    let legacy_text = "old_chat_message_marker";
+    let retained_text = "saved_knowledge_note_marker";
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE ai_conversations (id INTEGER PRIMARY KEY);
+         CREATE TABLE ai_messages (conversation_id INTEGER REFERENCES ai_conversations(id), content TEXT);
+         CREATE TABLE knowledge_items (title TEXT);
+         INSERT INTO ai_conversations VALUES (1);",
+    ).unwrap();
+    conn.execute("INSERT INTO ai_messages VALUES (1, ?)", [legacy_text]).unwrap();
+    conn.execute("INSERT INTO knowledge_items VALUES (?)", [retained_text]).unwrap();
+    assert!(std::fs::read(&path).unwrap().windows(legacy_text.len()).any(|part| part == legacy_text.as_bytes()));
+    Database::remove_legacy_knowledge_chat(&conn).unwrap();
+    Database::remove_legacy_knowledge_chat(&conn).unwrap();
+    let tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('ai_conversations', 'ai_messages')",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(tables, 0);
+    let note: String = conn.query_row("SELECT title FROM knowledge_items", [], |row| row.get(0)).unwrap();
+    assert_eq!(note, retained_text);
+    drop(conn);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.windows(legacy_text.len()).any(|part| part == legacy_text.as_bytes()));
 }
 
 impl Database {
@@ -142,6 +487,12 @@ impl Database {
                     [],
                 )?;
             }
+            if !existing_cols.iter().any(|c| c == "trash_expires_at") {
+                conn.execute(
+                    "ALTER TABLE knowledge_items ADD COLUMN trash_expires_at INTEGER",
+                    [],
+                )?;
+            }
         }
 
         // knowledge_item_links: bidirectional link index
@@ -186,8 +537,25 @@ impl Database {
              ON knowledge_items (knowledge_group_id, updated_at DESC)",
             [],
         )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_trash_expiry ON knowledge_items (trash_expires_at)
+             WHERE status = 'archived' AND trash_expires_at IS NOT NULL",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_active_group_page
+             ON knowledge_items (knowledge_group_id, updated_at DESC, created_at DESC, id DESC)
+             WHERE status = 'active'",
+            [],
+        )?;
 
         Ok(())
+    }
+
+    fn enforce_knowledge_groups(conn: &Connection) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(include_str!("knowledge_groups.sql"))?;
+        tx.commit()
     }
 
     fn normalize_knowledge_title(title: String) -> String {
@@ -331,7 +699,8 @@ impl Database {
         tx.commit()?;
         Self::ensure_collection_schema(&conn)?;
         Self::ensure_knowledge_schema(&conn)?;
-        Self::ensure_ai_schema(&conn)?;
+        Self::enforce_knowledge_groups(&conn)?;
+        Self::remove_legacy_knowledge_chat(&conn)?;
 
         // Add REGEXP function for search
         conn.create_scalar_function(
@@ -356,6 +725,59 @@ impl Database {
     }
 
     // ==================== History Operations ====================
+
+    pub(crate) fn search_agent_clipboard_text(
+        &self,
+        query: &str,
+        scope: ClipboardTextScope<'_>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ClipboardTextEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "WITH matches AS (
+                SELECT h.id, h.content, h.timestamp, h.note, h.is_pinned, c.name AS collection, h.source_app, h.data_type,
+                       CASE
+                         WHEN ?1 = '' OR lower(trim(h.note)) = lower(?1) THEN 0
+                         WHEN instr(lower(h.note), lower(?1)) > 0 THEN 1
+                         WHEN instr(lower(h.content), lower(?1)) > 0 THEN 2
+                         WHEN instr(lower(c.name), lower(?1)) > 0 THEN 3
+                         ELSE 4
+                       END AS match_rank
+                FROM history h
+                LEFT JOIN collections c ON h.collection_id = c.id
+                WHERE h.is_sensitive = 0 AND h.kind = 'text'
+                  AND (?2 IS NULL OR lower(c.name) = lower(?2))
+                  AND (?3 IS NULL OR instr(lower(h.source_app), lower(?3)) > 0)
+                  AND (?4 IS NULL OR lower(h.data_type) = lower(?4))
+                  AND (?5 IS NULL OR h.timestamp >= ?5)
+                  AND (?6 IS NULL OR h.timestamp < ?6)
+            )
+            SELECT id, content, timestamp, note, collection, source_app, data_type
+            FROM matches
+            WHERE match_rank < 4
+            ORDER BY match_rank, CASE WHEN ?1 <> '' THEN collection IS NULL ELSE 0 END,
+                     is_pinned DESC, timestamp DESC, id DESC
+            LIMIT ?7 OFFSET ?8",
+        )?;
+        let entries = stmt.query_map(
+            params![query, scope.collection, scope.source_app, scope.data_type, scope.from, scope.before, limit, offset],
+            ClipboardTextEntry::from_row,
+        )?;
+        entries.collect()
+    }
+
+    pub(crate) fn get_agent_clipboard_text(&self, id: i64) -> Result<Option<ClipboardTextEntry>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT h.id, h.content, h.timestamp, h.note, c.name, h.source_app, h.data_type
+             FROM history h LEFT JOIN collections c ON h.collection_id = c.id
+             WHERE h.id = ?1 AND h.is_sensitive = 0 AND h.kind = 'text'",
+            params![id],
+            ClipboardTextEntry::from_row,
+        )
+        .optional()
+    }
 
     fn build_history_filter(
         &self,
@@ -584,11 +1006,23 @@ impl Database {
             None
         };
 
-        // Deduplicate: Update timestamp, source_app and html_content if exists
-        let updated_count = conn.execute(
-            "UPDATE history SET timestamp = ?1, source_app = ?2, html_content = ?3 WHERE content = ?4 AND kind = ?5",
-            params![item.timestamp, item.source_app, html_to_store, content_to_store, item.kind],
-        )?;
+        // Creating a snippet with matching text preserves the captured format
+        // and source while saving it for reuse.
+        let updated_count = if item.is_snippet {
+            conn.execute(
+                "UPDATE history SET is_snippet = 1, note = COALESCE(?1, note)
+                 WHERE id = (
+                    SELECT id FROM history WHERE content = ?2 AND kind = ?3 AND is_sensitive = 0
+                    ORDER BY is_snippet DESC, timestamp DESC, id DESC LIMIT 1
+                 )",
+                params![item.note, content_to_store, item.kind],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE history SET timestamp = ?1, source_app = ?2, html_content = ?3 WHERE content = ?4 AND kind = ?5",
+                params![item.timestamp, item.source_app, html_to_store, content_to_store, item.kind],
+            )?
+        };
 
         let inserted_or_updated_item: Option<ClipboardItem> = if updated_count == 0 {
             // Insert new item
@@ -630,8 +1064,10 @@ impl Database {
         } else {
             // Return the updated item - query it to get the ID
             let existing = conn.query_row(
-                "SELECT id, content, kind, timestamp, is_sensitive, is_pinned, source_app, data_type, collection_id, note, html_content, is_snippet, screenshot_id FROM history WHERE content = ? AND kind = ?",
-                params![content_to_store, item.kind],
+                "SELECT id, content, kind, timestamp, is_sensitive, is_pinned, source_app, data_type, collection_id, note, html_content, is_snippet, screenshot_id FROM history WHERE content = ?1 AND kind = ?2
+                 AND (NOT ?3 OR (is_snippet = 1 AND is_sensitive = 0))
+                 ORDER BY CASE WHEN ?3 THEN timestamp END DESC, CASE WHEN ?3 THEN id END DESC LIMIT 1",
+                params![content_to_store, item.kind, item.is_snippet],
                 |row| {
                     let id: i64 = row.get(0)?;
                     let content: String = row.get(1)?;
@@ -1126,23 +1562,65 @@ impl Database {
              FROM knowledge_groups
              ORDER BY sort_order ASC, updated_at DESC, created_at DESC, id DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(KnowledgeGroup {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                created_at: row.get(2)?,
-                updated_at: row.get(3)?,
-                icon: row.get(4)?,
-                color: row.get(5)?,
-                sort_order: row.get(6)?,
-            })
-        })?;
+        let rows = stmt.query_map([], |row| Self::knowledge_group_from_row(row, 0))?;
 
         let mut groups = Vec::new();
         for row in rows {
             groups.push(row?);
         }
         Ok(groups)
+    }
+
+    fn knowledge_group_from_row(row: &rusqlite::Row, start: usize) -> Result<KnowledgeGroup> {
+        Ok(KnowledgeGroup {
+            id: row.get(start)?,
+            name: row.get(start + 1)?,
+            created_at: row.get(start + 2)?,
+            updated_at: row.get(start + 3)?,
+            icon: row.get(start + 4)?,
+            color: row.get(start + 5)?,
+            sort_order: row.get(start + 6)?,
+        })
+    }
+
+    pub fn list_knowledge_groups_page(&self, offset: u32, limit: u32) -> Result<KnowledgePageResult<KnowledgeGroup>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, created_at, updated_at, icon, color, sort_order
+             FROM knowledge_groups
+             ORDER BY sort_order ASC, updated_at DESC, created_at DESC, id DESC
+             LIMIT ? OFFSET ?",
+        )?;
+        let rows = stmt.query_map(params![i64::from(limit) + 1, offset], |row| Self::knowledge_group_from_row(row, 0))?;
+        Ok(KnowledgePageResult::from_rows(rows.collect::<Result<Vec<_>>>()?, limit))
+    }
+
+    pub fn count_active_knowledge_items(&self) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM knowledge_items WHERE status = 'active'",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    /// Returns a map of group_id → item count (ungrouped items stored under key None).
+    pub fn count_knowledge_items_per_group(
+        &self,
+    ) -> Result<std::collections::HashMap<Option<i64>, i64>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT knowledge_group_id, COUNT(*) FROM knowledge_items GROUP BY knowledge_group_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (gid, count) = row?;
+            map.insert(gid, count);
+        }
+        Ok(map)
     }
 
     pub fn update_knowledge_group(
@@ -1170,10 +1648,6 @@ impl Database {
 
     pub fn delete_knowledge_group(&self, id: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "UPDATE knowledge_items SET knowledge_group_id = NULL WHERE knowledge_group_id = ?",
-            params![id],
-        )?;
         conn.execute("DELETE FROM knowledge_groups WHERE id = ?", params![id])?;
         Ok(())
     }
@@ -1191,7 +1665,51 @@ impl Database {
         tags: Vec<String>,
         source_clipboard_id: Option<i64>,
     ) -> Result<KnowledgeItem> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let item = Self::insert_knowledge_item(
+            &tx, title, summary, content, knowledge_group_id, source_kind, status, tags, source_clipboard_id,
+        )?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Verify the group shown in an AI approval and create the note atomically.
+    pub fn create_approved_knowledge_item(
+        &self,
+        group_id: i64,
+        expected_group_name: &str,
+        title: String,
+        content: String,
+    ) -> Result<Option<KnowledgeItem>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let valid: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM knowledge_groups WHERE id = ? AND name = ?)",
+            params![group_id, expected_group_name],
+            |row| row.get(0),
+        )?;
+        if !valid {
+            return Ok(None);
+        }
+        let item = Self::insert_knowledge_item(
+            &tx, title, String::new(), content, Some(group_id), "manual".into(), None, vec![], None,
+        )?;
+        tx.commit()?;
+        Ok(Some(item))
+    }
+
+    fn insert_knowledge_item(
+        conn: &Connection,
+        title: String,
+        summary: String,
+        content: String,
+        knowledge_group_id: Option<i64>,
+        source_kind: String,
+        status: Option<String>,
+        tags: Vec<String>,
+        source_clipboard_id: Option<i64>,
+    ) -> Result<KnowledgeItem> {
         let created_at = Self::now_string();
         let title = Self::normalize_knowledge_title(title);
         let status = status.unwrap_or_else(|| "active".to_string());
@@ -1228,7 +1746,7 @@ impl Database {
 
         // Update wikilinks
         let wikilink_titles = Self::extract_wikilinks(&content);
-        Self::update_item_links(&conn, id, &wikilink_titles)?;
+        Self::update_item_links(conn, id, &wikilink_titles)?;
 
         Ok(KnowledgeItem {
             id,
@@ -1277,6 +1795,147 @@ impl Database {
             Self::row_to_knowledge_item,
         )
         .optional()
+    }
+
+    pub fn list_knowledge_entries(&self) -> Result<Vec<KnowledgeEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, knowledge_group_id, status, tags FROM knowledge_items
+             WHERE knowledge_group_id IS NOT NULL AND status = 'active'
+             ORDER BY updated_at DESC, created_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([], Self::knowledge_entry_from_row)?;
+        rows.collect()
+    }
+
+    pub fn list_knowledge_overview_page(
+        &self,
+        after_id: i64,
+        limit: u32,
+    ) -> Result<KnowledgePageResult<KnowledgeOverviewEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT i.id, i.title, g.name
+             FROM knowledge_items i LEFT JOIN knowledge_groups g ON g.id = i.knowledge_group_id
+             WHERE i.id > ? AND i.status = 'active'
+             ORDER BY i.id ASC
+             LIMIT ?",
+        )?;
+        let rows = stmt.query_map(params![after_id, i64::from(limit) + 1], |row| {
+            Ok(KnowledgeOverviewEntry {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                group: row.get(2)?,
+            })
+        })?;
+        Ok(KnowledgePageResult::from_rows(
+            rows.collect::<Result<Vec<_>>>()?,
+            limit,
+        ))
+    }
+
+    fn knowledge_entry_from_row(row: &rusqlite::Row) -> Result<KnowledgeEntry> {
+        let tags: Option<String> = row.get(4)?;
+        Ok(KnowledgeEntry {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            knowledge_group_id: row.get(2)?,
+            status: row.get(3)?,
+            tags: tags.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default(),
+        })
+    }
+
+    pub fn list_knowledge_entries_page(
+        &self, group_id: i64, offset: u32, limit: u32,
+    ) -> Result<KnowledgePageResult<KnowledgeEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, knowledge_group_id, status, tags FROM knowledge_items
+             WHERE knowledge_group_id = ? AND status = 'active'
+             ORDER BY updated_at DESC, created_at DESC, id DESC
+             LIMIT ? OFFSET ?",
+        )?;
+        let rows = stmt.query_map(params![group_id, i64::from(limit) + 1, offset], Self::knowledge_entry_from_row)?;
+        Ok(KnowledgePageResult::from_rows(rows.collect::<Result<Vec<_>>>()?, limit))
+    }
+
+    pub fn search_knowledge_sidebar(
+        &self, query: &str, offset: u32, limit: u32,
+    ) -> Result<KnowledgePageResult<KnowledgeSidebarSearchHit>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(KnowledgePageResult::from_rows(Vec::new(), limit));
+        }
+        self.search_knowledge_sources(query, None, None, offset, limit)
+    }
+
+    pub(crate) fn search_knowledge_sources(
+        &self, query: &str, group: Option<&str>, tag: Option<&str>, offset: u32, limit: u32,
+    ) -> Result<KnowledgePageResult<KnowledgeSidebarSearchHit>> {
+        let conn = self.conn.lock().unwrap();
+        // Literal substring matching also handles CJK text and Markdown punctuation,
+        // which do not always match the token boundaries of the general FTS command.
+        let mut stmt = conn.prepare(
+            "SELECT i.id, i.title, i.knowledge_group_id, i.status, i.tags,
+                    g.id, g.name, g.created_at, g.updated_at, g.icon, g.color, g.sort_order,
+                    CASE WHEN ?1 <> '' AND instr(lower(i.content), lower(?1)) > 0
+                         THEN substr(i.content, max(1, instr(lower(i.content), lower(?1)) - 100), 360)
+                         ELSE substr(coalesce(nullif(i.summary, ''), i.content), 1, 360) END
+             FROM knowledge_items i JOIN knowledge_groups g ON g.id = i.knowledge_group_id
+             WHERE i.status = 'active'
+               AND (?4 IS NULL OR lower(g.name) = lower(?4))
+               AND (?5 IS NULL OR EXISTS (
+                    SELECT 1 FROM json_each(CASE WHEN json_valid(i.tags) THEN i.tags ELSE '[]' END) t
+                    WHERE t.type = 'text' AND lower(t.value) = lower(?5)
+               ))
+               AND (?1 = '' OR instr(lower(i.title), lower(?1)) > 0
+                    OR instr(lower(i.summary), lower(?1)) > 0
+                    OR instr(lower(i.content), lower(?1)) > 0
+                    OR EXISTS (
+                        SELECT 1 FROM json_each(CASE WHEN json_valid(i.tags) THEN i.tags ELSE '[]' END) t
+                        WHERE t.type = 'text' AND instr(lower(t.value), lower(?1)) > 0
+                    ))
+             ORDER BY i.updated_at DESC, i.created_at DESC, i.id DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = stmt.query_map(params![query, i64::from(limit) + 1, offset, group, tag], |row| {
+            Ok(KnowledgeSidebarSearchHit {
+                entry: Self::knowledge_entry_from_row(row)?,
+                group: Self::knowledge_group_from_row(row, 5)?,
+                excerpt: row.get(12)?,
+            })
+        })?;
+        Ok(KnowledgePageResult::from_rows(rows.collect::<Result<Vec<_>>>()?, limit))
+    }
+
+    pub fn list_knowledge_tags(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT t.value FROM knowledge_items i,
+             json_each(CASE WHEN json_valid(i.tags) THEN i.tags ELSE '[]' END) t
+             WHERE i.status = 'active' AND t.type = 'text' ORDER BY t.value",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    pub fn list_knowledge_trash(&self) -> Result<Vec<KnowledgeTrashEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT i.id, i.title, g.name, i.trash_expires_at
+             FROM knowledge_items i LEFT JOIN knowledge_groups g ON g.id = i.knowledge_group_id
+             WHERE i.status = 'archived'
+             ORDER BY i.trash_expires_at IS NULL, i.trash_expires_at, i.updated_at DESC, i.id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(KnowledgeTrashEntry {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                group_name: row.get(2)?,
+                expires_at: row.get(3)?,
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn list_knowledge_items(
@@ -1341,12 +2000,12 @@ impl Database {
         let word_count = Self::count_words(&content);
         let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
 
-        conn.execute(
+        let changed = conn.execute(
             "UPDATE knowledge_items
              SET title = ?, summary = ?, content = ?, knowledge_group_id = ?,
                  source_kind = ?, status = ?, updated_at = ?,
                  word_count = ?, tags = ?
-             WHERE id = ?",
+             WHERE id = ? AND status = 'active'",
             params![
                 title,
                 summary,
@@ -1360,6 +2019,9 @@ impl Database {
                 id
             ],
         )?;
+        if changed == 0 {
+            return Ok(None);
+        }
 
         // Update FTS5
         conn.execute(
@@ -1381,12 +2043,136 @@ impl Database {
         .optional()
     }
 
-    pub fn delete_knowledge_item(&self, id: i64) -> Result<()> {
+    /// Compare against the exact note shown in the approval UI, then update
+    /// its body and derived indexes in one transaction.
+    pub fn replace_knowledge_content_if_unchanged(
+        &self,
+        id: i64,
+        expected_title: &str,
+        expected_content: &str,
+        content: &str,
+    ) -> Result<Option<KnowledgeItem>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let updated = tx.execute(
+            "UPDATE knowledge_items SET content = ?, word_count = ?, updated_at = ?
+             WHERE id = ? AND title = ? AND content = ? AND status = 'active'",
+            params![content, Self::count_words(content), Self::now_string(), id, expected_title, expected_content],
+        )?;
+        if updated == 0 {
+            return Ok(None);
+        }
+        let item = tx.query_row(
+            "SELECT id, title, summary, content, knowledge_group_id, source_kind, status,
+             created_at, updated_at, tags, word_count, source_clipboard_id
+             FROM knowledge_items WHERE id = ?",
+            params![id],
+            Self::row_to_knowledge_item,
+        )?;
+        let tags = serde_json::to_string(&item.tags).unwrap_or_else(|_| "[]".into());
+        tx.execute(
+            "INSERT OR REPLACE INTO knowledge_fts(rowid, title, content, tags) VALUES (?, ?, ?, ?)",
+            params![id, &item.title, &item.content, tags],
+        )?;
+        Self::update_item_links(&tx, id, &Self::extract_wikilinks(&item.content))?;
+        tx.commit()?;
+        Ok(Some(item))
+    }
+
+    pub fn rename_knowledge_item(&self, id: i64, title: String) -> Result<Option<KnowledgeTitle>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let old: Option<String> = tx
+            .query_row("SELECT title FROM knowledge_items WHERE id = ?", [id], |row| row.get(0))
+            .optional()?;
+        let Some(old) = old else { return Ok(None) };
+        let title = Self::normalize_knowledge_title(title);
+        if title != old {
+            // FTS uses the article table as external content; remove the old index
+            // entry before its text changes.
+            tx.execute("DELETE FROM knowledge_fts WHERE rowid = ?", [id])?;
+            tx.execute(
+                "UPDATE knowledge_items SET title = ?, updated_at = ? WHERE id = ?",
+                params![title, Self::now_string(), id],
+            )?;
+            tx.execute(
+                "INSERT INTO knowledge_fts(rowid, title, content, tags)
+                 SELECT id, title, content, tags FROM knowledge_items WHERE id = ?",
+                [id],
+            )?;
+        }
+        let result = tx.query_row(
+            "SELECT title, updated_at FROM knowledge_items WHERE id = ?",
+            [id],
+            |row| Ok(KnowledgeTitle { title: row.get(0)?, updated_at: row.get(1)? }),
+        )?;
+        tx.commit()?;
+        Ok(Some(result))
+    }
+
+    pub fn set_knowledge_item_trashed(&self, id: i64, expires_at: Option<i64>) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
-        // Remove from FTS5 index
-        conn.execute("DELETE FROM knowledge_fts WHERE rowid = ?", params![id])?;
-        conn.execute("DELETE FROM knowledge_items WHERE id = ?", params![id])?;
+        let status = if expires_at.is_some() { "archived" } else { "active" };
+        // Do not move the deadline if a duplicate trash request arrives.
+        conn.execute(
+            "UPDATE knowledge_items SET status = ?1, updated_at = ?2, trash_expires_at = ?3
+             WHERE id = ?4 AND status <> ?1",
+            params![status, Self::now_string(), expires_at, id],
+        ).map(|changed| changed > 0)
+    }
+
+    pub fn purge_expired_knowledge_trash(&self, now: i64) -> Result<Vec<i64>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let ids = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM knowledge_items
+                 WHERE status = 'archived' AND trash_expires_at IS NOT NULL
+                 AND trash_expires_at <= ?",
+            )?;
+            let rows = stmt.query_map([now], |row| row.get(0))?;
+            rows.collect::<Result<Vec<i64>>>()?
+        };
+        for id in &ids {
+            Self::remove_trashed_article(&tx, *id)?;
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    fn remove_trashed_article(conn: &Connection, id: i64) -> Result<()> {
+        conn.execute("DELETE FROM knowledge_fts WHERE rowid = ?", [id])?;
+        conn.execute("DELETE FROM knowledge_item_links WHERE source_id = ?1 OR target_id = ?1", [id])?;
+        conn.execute("DELETE FROM knowledge_items WHERE id = ?", [id])?;
         Ok(())
+    }
+
+    pub fn delete_knowledge_item(&self, id: i64) -> Result<()> {
+        if self.clear_knowledge_trash(&[id])?.is_empty() {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
+    }
+
+    // Keep the scope tied to the entries the user confirmed. A restored note
+    // or one added to Trash after the confirmation opened must not be removed.
+    pub fn clear_knowledge_trash(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut removed = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT EXISTS (SELECT 1 FROM knowledge_items WHERE id = ? AND status = 'archived')",
+            )?;
+            for &id in ids {
+                if stmt.query_row([id], |row| row.get::<_, bool>(0))? {
+                    Self::remove_trashed_article(&tx, id)?;
+                    removed.push(id);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     pub fn search_knowledge(
@@ -1404,7 +2190,7 @@ impl Database {
             "SELECT ki.id, ki.title, snippet(knowledge_fts, 1, '<mark>', '</mark>', '...', 15), ki.knowledge_group_id
              FROM knowledge_fts
              JOIN knowledge_items ki ON ki.id = knowledge_fts.rowid
-             WHERE knowledge_fts MATCH ?",
+             WHERE knowledge_fts MATCH ? AND ki.status = 'active'",
         );
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(trimmed.to_string())];
         if let Some(gid) = knowledge_group_id {
@@ -1432,13 +2218,36 @@ impl Database {
         Ok(results)
     }
 
+    /// Find knowledge items that have a specific tag.
+    /// Tags are stored as a JSON array string, e.g. `["rust","programming"]`.
+    pub fn find_knowledge_items_by_tag(
+        &self,
+        tag: &str,
+        limit: usize,
+    ) -> Result<Vec<KnowledgeItem>> {
+        let conn = self.conn.lock().unwrap();
+        let pattern = format!("%\"{}\"%", tag.replace('"', ""));
+        let mut stmt = conn.prepare(
+            "SELECT id, title, summary, content, knowledge_group_id, source_kind, status,
+             created_at, updated_at, tags, word_count, source_clipboard_id
+             FROM knowledge_items WHERE tags LIKE ?
+             ORDER BY updated_at DESC, id DESC LIMIT ?",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit as i64], Self::row_to_knowledge_item)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
     pub fn get_knowledge_backlinks(&self, item_id: i64) -> Result<Vec<KnowledgeBacklink>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT ki.id, ki.title, ki.knowledge_group_id
              FROM knowledge_item_links kl
              JOIN knowledge_items ki ON ki.id = kl.source_id
-             WHERE kl.target_id = ?
+             WHERE kl.target_id = ? AND ki.status = 'active'
              ORDER BY ki.updated_at DESC",
         )?;
         let rows = stmt.query_map(params![item_id], |row| {
@@ -1526,139 +2335,38 @@ impl Database {
 
     // ==================== Config Operations ====================
 
-    // ==================== AI Schema ====================
-
-    fn ensure_ai_schema(conn: &Connection) -> Result<()> {
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS ai_conversations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                session_id TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )",
+    fn remove_legacy_knowledge_chat(conn: &Connection) -> Result<()> {
+        let legacy_exists: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table'
+             AND name IN ('ai_messages', 'ai_conversations'))",
             [],
+            |row| row.get(0),
         )?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS ai_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversation_id INTEGER NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                is_error INTEGER NOT NULL DEFAULT 0,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
-            )",
-            [],
-        )?;
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_ai_messages_conv ON ai_messages (conversation_id, sort_order)",
-            [],
-        )?;
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_ai_conversations_updated ON ai_conversations (updated_at DESC)",
-            [],
-        )?;
-        Ok(())
-    }
+        if !legacy_exists {
+            return Ok(());
+        }
 
-    // ==================== AI Conversation Operations ====================
+        let secure_delete: i64 = conn.query_row("PRAGMA secure_delete", [], |row| row.get(0))?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
+        let migration = (|| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS ai_messages;
+                 DROP TABLE IF EXISTS ai_conversations;",
+            )?;
+            tx.commit()
+        })();
+        let restore = conn.pragma_update(None, "secure_delete", secure_delete);
+        migration?;
+        restore?;
 
-    pub fn create_conversation(&self, title: &str) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
-        conn.execute(
-            "INSERT INTO ai_conversations (title, session_id, created_at, updated_at) VALUES (?, NULL, ?, ?)",
-            params![title, now, now],
-        )?;
-        Ok(conn.last_insert_rowid())
-    }
-
-    pub fn update_conversation_session(&self, id: i64, session_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?",
-            params![session_id, now, id],
-        )?;
-        Ok(())
-    }
-
-    pub fn append_message(
-        &self,
-        conversation_id: i64,
-        role: &str,
-        content: &str,
-        is_error: bool,
-    ) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
-        let max_order: i64 = conn
-            .query_row(
-                "SELECT COALESCE(MAX(sort_order), -1) FROM ai_messages WHERE conversation_id = ?",
-                params![conversation_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(-1);
-        let sort_order = max_order + 1;
-        conn.execute(
-            "INSERT INTO ai_messages (conversation_id, role, content, is_error, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            params![conversation_id, role, content, is_error as i64, sort_order, now],
-        )?;
-        let msg_id = conn.last_insert_rowid();
-        conn.execute(
-            "UPDATE ai_conversations SET updated_at = ? WHERE id = ?",
-            params![now, conversation_id],
-        )?;
-        Ok(msg_id)
-    }
-
-    pub fn list_conversations(&self, limit: usize) -> Result<Vec<crate::models::AiConversation>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, title, session_id, created_at, updated_at FROM ai_conversations ORDER BY updated_at DESC LIMIT ?",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
-            Ok(crate::models::AiConversation {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                session_id: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-    }
-
-    pub fn get_messages(&self, conversation_id: i64) -> Result<Vec<crate::models::AiChatMessage>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, role, content, is_error, sort_order, created_at FROM ai_messages WHERE conversation_id = ? ORDER BY sort_order ASC",
-        )?;
-        let rows = stmt.query_map(params![conversation_id], |row| {
-            Ok(crate::models::AiChatMessage {
-                id: row.get(0)?,
-                conversation_id: row.get(1)?,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                is_error: row.get::<_, i64>(4)? != 0,
-                sort_order: row.get(5)?,
-                created_at: row.get(6)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-    }
-
-    pub fn delete_conversation(&self, id: i64) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM ai_conversations WHERE id = ?", params![id])?;
-        Ok(())
-    }
-
-    pub fn clear_session_ids(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("UPDATE ai_conversations SET session_id = NULL", [])?;
+        let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if journal.eq_ignore_ascii_case("wal") {
+            let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+            if busy != 0 {
+                log::warn!("The knowledge chat cleanup could not truncate an active SQLite WAL");
+            }
+        }
         Ok(())
     }
 

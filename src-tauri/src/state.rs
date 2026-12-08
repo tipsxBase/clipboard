@@ -3,9 +3,44 @@ use crate::file_manager::FileManager;
 use crate::models::{AppConfig, CaptureResult, ClipboardItem};
 use crate::rules::RulesEngine;
 use crate::storage_paths::StoragePaths;
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::menu::MenuItem;
 use tauri::Wry;
+
+pub(crate) struct CaptureOverlayReadiness {
+    pub(crate) layout_ready: bool,
+    waiting: HashSet<u32>,
+    done: tokio::sync::oneshot::Sender<()>,
+}
+
+impl CaptureOverlayReadiness {
+    pub(crate) fn new(
+        captures: &[CaptureResult],
+    ) -> (Self, tokio::sync::oneshot::Receiver<()>) {
+        let (done, receiver) = tokio::sync::oneshot::channel();
+        (
+            Self {
+                layout_ready: false,
+                waiting: captures.iter().map(|capture| capture.id).collect(),
+                done,
+            },
+            receiver,
+        )
+    }
+
+    pub(crate) fn mark_ready(pending: &mut Option<Self>, screen_id: u32) {
+        let all_ready = pending
+            .as_mut()
+            .is_some_and(|capture| capture.waiting.remove(&screen_id) && capture.waiting.is_empty());
+        if all_ready {
+            if let Some(capture) = pending.take() {
+                let _ = capture.done.send(());
+            }
+        }
+    }
+}
 
 /// Update info structure for tracking available updates
 #[derive(Clone, serde::Serialize)]
@@ -25,12 +60,18 @@ pub struct AppState {
     pub last_app_file_change: Arc<Mutex<Option<Vec<String>>>>,
     pub paste_stack: Arc<Mutex<Vec<ClipboardItem>>>,
     pub current_captures: Arc<Mutex<Option<Vec<CaptureResult>>>>,
+    pub(crate) pending_capture_overlays: Mutex<Option<CaptureOverlayReadiness>>,
+    /// Process that was frontmost before screenshot overlays were created.
+    pub screenshot_source_pid: Arc<Mutex<Option<u64>>>,
+    /// Prevents overlapping requests until the capture overlays are ready.
+    pub is_capturing: Arc<AtomicBool>,
+    pub(crate) is_closing_capture: Arc<AtomicBool>,
+    pub scrolling_capture_session: Mutex<Option<Arc<crate::scroll_controls::CaptureSession>>>,
+    pub screenshot_item: Mutex<Option<MenuItem<Wry>>>,
     pub pause_item: Arc<Mutex<Option<MenuItem<Wry>>>>,
     pub version_item: Arc<Mutex<Option<MenuItem<Wry>>>>,
     pub file_manager: Arc<FileManager>,
     pub storage_paths: Arc<StoragePaths>,
     pub rules_engine: Arc<RulesEngine>,
     pub update_info: Arc<Mutex<Option<UpdateInfo>>>,
-    /// Port of the MCP HTTP bridge server (127.0.0.1 only).
-    pub mcp_port: Arc<Mutex<u16>>,
 }

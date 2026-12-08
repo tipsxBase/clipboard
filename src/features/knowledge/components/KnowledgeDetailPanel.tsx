@@ -1,162 +1,32 @@
-/**
- * KnowledgeDetailPanel
- * Layout reference: image.png
- */
-import { useState, useEffect, useRef, useCallback } from 'react';
-
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Save,
-  Archive,
-  Trash2,
-  RotateCcw,
   AlertTriangle,
   ChevronDown,
-  Code2,
-  Sparkles,
   Link2,
+  MessageSquarePlus,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { useTimeAgo } from '@/hooks/useTimeAgo';
-import type { KnowledgeBacklink, KnowledgeItem, KnowledgeGroup } from '@/types';
-import { useCreateBlockNote } from '@blocknote/react';
-import { BlockNoteView } from '@blocknote/mantine';
-import '@blocknote/mantine/style.css';
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { EditorView, basicSetup } from 'codemirror';
-import { EditorState, Compartment } from '@codemirror/state';
-import { markdown } from '@codemirror/lang-markdown';
-import { oneDark } from '@codemirror/theme-one-dark';
-import { encodeWikilinks, decodeWikilinks } from '../lib/wikilinkUtils';
-import { useDarkMode } from '@/hooks/useDarkMode';
-
-// Inner component: BlockNote editor
-function KnowledgeBlockEditor({
-  initialContent,
-  editable,
-  onContentChange,
-  pendingContentRef,
-}: {
-  initialContent: string;
-  editable: boolean;
-  onContentChange: (markdown: string) => void;
-  pendingContentRef?: React.MutableRefObject<string | null>;
-}) {
-  const isDark = useDarkMode();
-  // Use default BlockNote configuration (includes built-in code block support)
-  const editor = useCreateBlockNote({
-    uploadFile: async (file: File) => {
-      const buffer = await file.arrayBuffer();
-      const data = Array.from(new Uint8Array(buffer));
-      const ext = file.name.split('.').pop() ?? 'png';
-      const path: string = await invoke('upload_editor_image', { data, extension: ext });
-      return convertFileSrc(path);
-    },
-  });
-
-  useEffect(() => {
-    // If there is pending content from a raw→rich mode switch, apply it first
-    const pending = pendingContentRef?.current ?? null;
-    const source = pending !== null ? pending : initialContent;
-    if (pendingContentRef) pendingContentRef.current = null;
-
-    const encoded = encodeWikilinks(source);
-    const blocks = editor.tryParseMarkdownToBlocks(encoded);
-    editor.replaceBlocks(editor.document, blocks);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  return (
-    <BlockNoteView
-      editor={editor}
-      editable={editable}
-      theme={isDark ? 'dark' : 'light'}
-      onChange={async () => {
-        const raw = await editor.blocksToMarkdownLossy(editor.document);
-        onContentChange(decodeWikilinks(raw));
-      }}
-      className="h-full block-note-editor"
-    />
-  );
-}
-
-// CodeMirror raw markdown editor
-function CodeMirrorEditor({
-  value,
-  editable,
-  onChange,
-}: {
-  value: string;
-  editable: boolean;
-  onChange: (value: string) => void;
-}) {
-  const isDark = useDarkMode();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const themeCompartmentRef = useRef(new Compartment());
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    const themeCompartment = themeCompartmentRef.current;
-    const view = new EditorView({
-      state: EditorState.create({
-        doc: value,
-        extensions: [
-          basicSetup,
-          markdown(),
-          themeCompartment.of(isDark ? oneDark : []),
-          EditorView.editable.of(editable),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              onChange(update.state.doc.toString());
-            }
-          }),
-        ],
-      }),
-      parent: containerRef.current,
-    });
-    viewRef.current = view;
-    return () => {
-      view.destroy();
-      viewRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editable]);
-
-  // Dynamically swap CodeMirror colour theme when dark mode changes
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    view.dispatch({
-      effects: themeCompartmentRef.current.reconfigure(isDark ? oneDark : []),
-    });
-  }, [isDark]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const current = view.state.doc.toString();
-    if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
-    }
-  }, [value]);
-
-  return (
-    <div
-      ref={containerRef}
-      className="h-full text-sm [&_.cm-editor]:h-full [&_.cm-editor]:rounded-lg [&_.cm-scroller]:h-full"
-    />
-  );
-}
+import type { KnowledgeBacklink, KnowledgeGroup, KnowledgeItem } from '@/types';
+import {
+  KnowledgeMarkdownEditor,
+  type KnowledgeMarkdownEditorHandle,
+} from './KnowledgeMarkdownEditor';
 
 interface KnowledgeDetailPanelProps {
   item: KnowledgeItem | null;
   groups: KnowledgeGroup[];
   backlinks?: KnowledgeBacklink[];
   allTags?: string[];
+  onRequestGroups?: () => void;
+  onRequestTags?: () => void;
   onSave: (params: {
     id: number;
     title: string;
@@ -165,11 +35,12 @@ interface KnowledgeDetailPanelProps {
     knowledge_group_id?: number;
     tags?: string[];
   }) => Promise<void>;
-  onArchive: (id: number) => Promise<void>;
+  onAddToChat?: () => void;
+  onRequestTrash: (id: number) => void;
   onRestore: (id: number) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
-  onNewItem: () => void;
-  onNavigateToItem?: (id: number) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onNavigateToItem?: (item: number | KnowledgeItem) => void;
 }
 
 export function KnowledgeDetailPanel({
@@ -177,11 +48,14 @@ export function KnowledgeDetailPanel({
   groups,
   backlinks = [],
   allTags = [],
+  onRequestGroups,
+  onRequestTags,
   onSave,
-  onArchive,
+  onAddToChat,
+  onRequestTrash,
   onRestore,
   onDelete,
-  onNewItem,
+  onDirtyChange,
   onNavigateToItem,
 }: KnowledgeDetailPanelProps) {
   const { t } = useTranslation();
@@ -189,48 +63,72 @@ export function KnowledgeDetailPanel({
 
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
-  const [content, setContent] = useState('');
+  const [generatingSummary, setGeneratingSummary] = useState(false);
+  const [summaryStatus, setSummaryStatus] = useState<{ message: string; error?: boolean }>();
+  const summaryRequest = useRef<symbol | null>(null);
+  const summaryRevision = useRef(0);
+  const [bodyDirty, setBodyDirty] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [showTagSuggestions, setShowTagSuggestions] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const [groupId, setGroupId] = useState<number | undefined>(undefined);
-  const [isDirty, setIsDirty] = useState(false);
+  const [metadataDirty, setMetadataDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
   const [showGroupDropdown, setShowGroupDropdown] = useState(false);
-  const [editorMode, setEditorMode] = useState<'rich' | 'raw'>('rich');
   const [showBacklinks, setShowBacklinks] = useState(false);
   const groupDropdownRef = useRef<HTMLDivElement>(null);
-  // Stores content captured from raw-mode when switching back to rich-mode
-  const pendingRawExitContentRef = useRef<string | null>(null);
+  const markdownEditorRef = useRef<KnowledgeMarkdownEditorHandle>(null);
+  const metadataVersion = useRef(0);
+  const saveInFlight = useRef(false);
+  const persistedTitle = useRef(item?.title);
 
+  const isDirty = metadataDirty || bodyDirty;
   const isArchived = item?.status === 'archived';
   // Use word_count from backend (updated on save); fallback to local estimate
-  const wordCount = item?.word_count ?? content.trim().split(/\s+/).filter(Boolean).length;
+  const wordCount =
+    item?.word_count ?? (item?.content ?? '').trim().split(/\s+/).filter(Boolean).length;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   // Sync state when item changes
   useEffect(() => {
+    persistedTitle.current = item?.title;
     if (item) {
       setTitle(item.title);
       setSummary(item.summary ?? '');
-      setContent(item.content ?? '');
       setTags(item.tags ?? []);
       setGroupId(item.knowledge_group_id);
-      setIsDirty(false);
     } else {
       setTitle('');
       setSummary('');
-      setContent('');
       setTags([]);
       setGroupId(undefined);
-      setIsDirty(false);
     }
     setShowDeleteConfirm(false);
-    setShowArchiveConfirm(false);
-    pendingRawExitContentRef.current = null;
+    setBodyDirty(false);
+    setMetadataDirty(false);
   }, [item?.id]);
+
+  useEffect(() => {
+    setGeneratingSummary(false);
+    setSummaryStatus(undefined);
+    return () => {
+      summaryRequest.current = null;
+    };
+  }, [item?.id]);
+
+  useEffect(() => {
+    const oldTitle = persistedTitle.current;
+    const nextTitle = item?.title;
+    persistedTitle.current = nextTitle;
+    if (oldTitle !== nextTitle && nextTitle !== undefined) {
+      setTitle((current) => (current === oldTitle ? nextTitle : current));
+    }
+  }, [item?.title]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -245,46 +143,93 @@ export function KnowledgeDetailPanel({
     }
   }, [showGroupDropdown]);
 
-  const markDirty = () => setIsDirty(true);
+  const markDirty = () => {
+    metadataVersion.current += 1;
+    setMetadataDirty(true);
+  };
+
+  const generateSummary = async () => {
+    if (!item || isArchived || summaryRequest.current) return;
+    const editor = markdownEditorRef.current;
+    const content = editor?.readForSave();
+    if (content == null) {
+      setSummaryStatus({ message: t('knowledge.editorNotReady'), error: true });
+      return;
+    }
+    if (!content.trim()) {
+      setSummaryStatus({ message: t('knowledge.summaryNeedsContent'), error: true });
+      return;
+    }
+    const request = Symbol();
+    const revision = summaryRevision.current;
+    summaryRequest.current = request;
+    setGeneratingSummary(true);
+    setSummaryStatus(undefined);
+    try {
+      const generated = await invoke<string>('generate_knowledge_summary', { title, content });
+      if (summaryRequest.current !== request) return;
+      if (summaryRevision.current !== revision || editor?.readForSave() !== content) {
+        setSummaryStatus({ message: t('knowledge.summaryDraftChanged') });
+        return;
+      }
+      setSummary(generated);
+      markDirty();
+      setSummaryStatus({ message: t('knowledge.summaryGenerated') });
+    } catch (error) {
+      if (summaryRequest.current === request) {
+        setSummaryStatus({
+          message: t('knowledge.summaryGenerateFailed', { reason: String(error) }),
+          error: true,
+        });
+      }
+    } finally {
+      if (summaryRequest.current === request) {
+        summaryRequest.current = null;
+        setGeneratingSummary(false);
+      }
+    }
+  };
 
   const handleSave = useCallback(async () => {
-    if (!item) return;
-    if (!title.trim()) return;
+    const editor = markdownEditorRef.current;
+    if (!item || isArchived || !title.trim() || !editor || saveInFlight.current) return;
+    const markdown = editor.readForSave();
+    if (markdown === null || (!metadataDirty && markdown === (item.content ?? ''))) return;
+    const savedMetadataVersion = metadataVersion.current;
+    saveInFlight.current = true;
     setIsSaving(true);
     try {
       await onSave({
         id: item.id,
         title: title.trim(),
         summary: summary.trim(),
-        content,
+        content: markdown,
         knowledge_group_id: groupId,
         tags,
       });
-      setIsDirty(false);
+      if (markdownEditorRef.current) {
+        markdownEditorRef.current.confirmSaved(markdown);
+        if (metadataVersion.current === savedMetadataVersion) setMetadataDirty(false);
+      }
+    } catch {
+      // The page reports the error; leave the editor and dirty state intact for retry.
     } finally {
+      saveInFlight.current = false;
       setIsSaving(false);
     }
-  }, [item, title, summary, content, groupId, tags, onSave]);
+  }, [item, isArchived, title, summary, metadataDirty, groupId, tags, onSave]);
 
   // Cmd+S to save
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (isDirty && !isArchived) {
-          handleSave();
-        }
+        void handleSave();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isDirty, isArchived, handleSave]);
-
-  const handleArchive = async () => {
-    if (!item) return;
-    await onArchive(item.id);
-    setShowArchiveConfirm(false);
-  };
+  }, [handleSave]);
 
   const handleRestore = async () => {
     if (!item) return;
@@ -310,26 +255,18 @@ export function KnowledgeDetailPanel({
         <p className="text-sm font-medium text-muted-foreground mb-1">
           {t('knowledge.noItemSelected')}
         </p>
-        <p className="text-xs text-muted-foreground/60 mb-4">{t('knowledge.selectOrCreate')}</p>
-        <button
-          type="button"
-          className="ai-button px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
-          onClick={onNewItem}
-        >
-          <Sparkles className="w-4 h-4" />
-          {t('knowledge.newKnowledge')}
-        </button>
+        <p className="text-xs text-muted-foreground/60">{t('knowledge.selectGroupedDocument')}</p>
       </div>
     );
   }
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      {/* Archived banner */}
+      {/* Trash banner */}
       {isArchived && (
         <div className="flex items-center gap-2 px-5 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-600 dark:text-amber-400 shrink-0">
-          <Archive className="w-3.5 h-3.5 shrink-0" />
-          {t('knowledge.archivedView')}
+          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+          {t('knowledge.trashView')}
         </div>
       )}
 
@@ -366,24 +303,17 @@ export function KnowledgeDetailPanel({
                   'flex items-center gap-0.5 transition-colors',
                   isArchived ? 'cursor-default' : 'hover:text-foreground'
                 )}
-                onClick={() => !isArchived && setShowGroupDropdown(!showGroupDropdown)}
+                onClick={() => {
+                  if (isArchived) return;
+                  if (!showGroupDropdown) onRequestGroups?.();
+                  setShowGroupDropdown(!showGroupDropdown);
+                }}
               >
                 <span>{selectedGroupName}</span>
                 {!isArchived && <ChevronDown className="w-3 h-3" />}
               </button>
               {showGroupDropdown && (
                 <div className="absolute top-full left-0 mt-1 z-50 bg-popover border border-border rounded-lg shadow-lg py-1 min-w-36 max-h-48 overflow-y-auto">
-                  <button
-                    type="button"
-                    className="w-full flex items-center px-3 py-1.5 text-xs hover:bg-accent text-foreground"
-                    onClick={() => {
-                      setGroupId(undefined);
-                      setShowGroupDropdown(false);
-                      markDirty();
-                    }}
-                  >
-                    {t('knowledge.noGroup')}
-                  </button>
                   {groups.map((g) => (
                     <button
                       key={g.id}
@@ -446,6 +376,7 @@ export function KnowledgeDetailPanel({
                     setShowTagSuggestions(e.target.value.trim().length > 0);
                   }}
                   onFocus={() => {
+                    onRequestTags?.();
                     if (tagInput.trim()) setShowTagSuggestions(true);
                   }}
                   onBlur={() => {
@@ -512,8 +443,11 @@ export function KnowledgeDetailPanel({
             </span>
             <textarea
               value={summary}
+              aria-label={t('knowledge.summaryLabel')}
               disabled={isArchived}
               onChange={(e) => {
+                summaryRevision.current += 1;
+                setSummaryStatus(undefined);
                 setSummary(e.target.value);
                 markDirty();
               }}
@@ -526,57 +460,47 @@ export function KnowledgeDetailPanel({
               )}
               placeholder={t('knowledge.summaryPlaceholder')}
             />
+            {!isArchived && (
+              <button
+                type="button"
+                aria-label={t('knowledge.generateSummary')}
+                aria-busy={generatingSummary}
+                title={t('knowledge.generateSummaryHint')}
+                disabled={generatingSummary}
+                onClick={() => void generateSummary()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-60"
+              >
+                <Sparkles aria-hidden="true" className="size-3.5" />
+                {t(generatingSummary ? 'knowledge.generatingSummary' : 'knowledge.generateSummary')}
+              </button>
+            )}
           </div>
+          {summaryStatus && (
+            <p
+              role={summaryStatus.error ? 'alert' : 'status'}
+              className={cn(
+                'text-xs',
+                summaryStatus.error ? 'text-destructive' : 'text-muted-foreground'
+              )}
+            >
+              {summaryStatus.message}
+            </p>
+          )}
         </div>
       </div>
 
       {/* Divider between properties and editor */}
       <div className="shrink-0 border-t border-border/50" />
 
-      {/* Editor — fills all remaining space */}
-      <div className="flex-1 min-h-0 overflow-hidden relative">
-        {/* Editor mode toggle button - fixed to right side */}
-        <button
-          type="button"
-          title={editorMode === 'rich' ? t('knowledge.switchToRaw') : t('knowledge.switchToRich')}
-          className={cn(
-            'absolute right-2 top-2 z-10 p-1.5 rounded-md transition-colors',
-            editorMode === 'raw'
-              ? 'bg-primary/10 text-primary hover:bg-primary/20'
-              : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
-          )}
-          onClick={() => {
-            if (editorMode === 'raw') {
-              pendingRawExitContentRef.current = content;
-            }
-            setEditorMode(editorMode === 'rich' ? 'raw' : 'rich');
-          }}
-        >
-          <Code2 className="w-3.5 h-3.5" />
-        </button>
-
-        {editorMode === 'rich' ? (
-          <KnowledgeBlockEditor
-            key={`${item.id}-rich`}
-            initialContent={item.content ?? ''}
-            editable={!isArchived}
-            pendingContentRef={pendingRawExitContentRef}
-            onContentChange={(md) => {
-              setContent(md);
-              markDirty();
-            }}
-          />
-        ) : (
-          <CodeMirrorEditor
-            key={`${item.id}-raw`}
-            value={content}
-            editable={!isArchived}
-            onChange={(val) => {
-              setContent(val);
-              markDirty();
-            }}
-          />
-        )}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <KnowledgeMarkdownEditor
+          key={item.id}
+          ref={markdownEditorRef}
+          initialMarkdown={item.content ?? ''}
+          editable={!isArchived}
+          onDirtyChange={setBodyDirty}
+          onNavigateToItem={onNavigateToItem}
+        />
       </div>
 
       {/* Backlinks — collapsible strip above status bar */}
@@ -628,40 +552,53 @@ export function KnowledgeDetailPanel({
                 isDirty ? 'bg-amber-400' : 'bg-green-500'
               )}
             />
-            <span>{isDirty ? t('knowledge.unsaved') : t('knowledge.autoSaveOn')}</span>
+            <span>{isDirty ? t('knowledge.unsaved') : t('knowledge.saved')}</span>
           </div>
         </div>
 
         {/* Right: action buttons */}
         <div className="flex items-center gap-1.5">
-          {isArchived ? (
+          {!isArchived && onAddToChat && (
             <button
               type="button"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20"
-              onClick={handleRestore}
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              disabled={isDirty || isSaving}
+              onClick={onAddToChat}
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>{t('knowledge.restore')}</span>
+              <MessageSquarePlus className="size-3.5" aria-hidden="true" />
+              {t('chat.addSource')}
             </button>
-          ) : (
+          )}
+          {isArchived ? (
             <>
               <button
                 type="button"
-                className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors text-muted-foreground hover:text-amber-600 hover:bg-amber-500/10"
-                onClick={() => setShowArchiveConfirm(true)}
+                className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20"
+                onClick={handleRestore}
               >
-                <Archive className="w-3 h-3" />
-                <span>{t('knowledge.archive')}</span>
+                <RotateCcw className="w-3 h-3" />
+                <span>{t('knowledge.restore')}</span>
               </button>
               <button
                 type="button"
                 className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                disabled={isSaving}
                 onClick={() => setShowDeleteConfirm(true)}
               >
                 <Trash2 className="w-3 h-3" />
-                <span>{t('knowledge.delete')}</span>
+                <span>{t('knowledge.permanentDelete')}</span>
               </button>
             </>
+          ) : (
+            <button
+              type="button"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              disabled={isSaving}
+              onClick={() => onRequestTrash(item.id)}
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>{t('knowledge.moveToTrash')}</span>
+            </button>
           )}
           {!isArchived && (
             <button
@@ -693,35 +630,12 @@ export function KnowledgeDetailPanel({
               className="text-sm text-destructive font-medium hover:underline px-2"
               onClick={handleDelete}
             >
-              {t('knowledge.delete')}
+              {t('knowledge.permanentDelete')}
             </button>
             <button
               type="button"
               className="text-sm text-muted-foreground hover:underline px-2"
               onClick={() => setShowDeleteConfirm(false)}
-            >
-              {t('rules.cancel')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showArchiveConfirm && (
-        <div className="absolute inset-x-0 bottom-0 p-4 bg-background/95 backdrop-blur-sm z-50">
-          <div className="flex items-center gap-3 p-3 bg-amber-500/10 rounded-xl border border-amber-500/20">
-            <Archive className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="text-sm text-amber-600 flex-1">{t('knowledge.archiveConfirm')}</span>
-            <button
-              type="button"
-              className="text-sm text-amber-600 font-medium hover:underline px-2"
-              onClick={handleArchive}
-            >
-              {t('knowledge.archive')}
-            </button>
-            <button
-              type="button"
-              className="text-sm text-muted-foreground hover:underline px-2"
-              onClick={() => setShowArchiveConfirm(false)}
             >
               {t('rules.cancel')}
             </button>

@@ -4,12 +4,13 @@
  * Dropdown menu for quick actions on clipboard items.
  */
 import { useState, useMemo } from 'react';
-import { Zap } from 'lucide-react';
+import { Pencil, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -20,9 +21,10 @@ export interface QuickActionMenuProps {
   item: ClipboardItem;
   onActionDone?: () => void;
   onMenuOpen?: (isOpen: boolean) => void;
+  onEdit?: () => void;
 }
 
-export function QuickActionMenu({ item, onActionDone, onMenuOpen }: QuickActionMenuProps) {
+export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: QuickActionMenuProps) {
   const { t } = useTranslation();
   const { getActionsForItem, executeAction } = useQuickActions();
   const [isOpen, setIsOpen] = useState(false);
@@ -41,7 +43,7 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen }: QuickActionM
     }
   };
 
-  if (actions.length === 0) return null;
+  if (actions.length === 0 && !onEdit) return null;
 
   return (
     <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
@@ -51,16 +53,13 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen }: QuickActionM
           variant="ghost"
           className="h-6 w-6 text-muted-foreground hover:text-primary"
           title={t('quickActions.title')}
+          aria-label={t('quickActions.title')}
           onClick={(e) => e.stopPropagation()}
         >
           <Zap className="w-3.5 h-3.5" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className="z-50 min-w-[160px]"
-        sideOffset={4}
-        align="end"
-      >
+      <DropdownMenuContent className="z-50 min-w-[160px]" sideOffset={4} align="end">
         {actions.map((action) => (
           <DropdownMenuItem
             key={action.id}
@@ -73,8 +72,18 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen }: QuickActionM
             <span
               className="mr-2 text-[9px] uppercase font-bold tracking-wider px-1 py-0.5 rounded"
               style={{
-                backgroundColor: action.kind === 'copy' ? 'rgba(59, 130, 246, 0.1)' : action.kind === 'open' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-                color: action.kind === 'copy' ? '#3b82f6' : action.kind === 'open' ? '#22c55e' : '#f59e0b',
+                backgroundColor:
+                  action.kind === 'copy'
+                    ? 'rgba(59, 130, 246, 0.1)'
+                    : action.kind === 'open'
+                      ? 'rgba(34, 197, 94, 0.1)'
+                      : 'rgba(245, 158, 11, 0.1)',
+                color:
+                  action.kind === 'copy'
+                    ? '#3b82f6'
+                    : action.kind === 'open'
+                      ? '#22c55e'
+                      : '#f59e0b',
               }}
             >
               {action.kind === 'copy' ? '⊕' : action.kind === 'open' ? '↗' : '✎'}
@@ -82,6 +91,21 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen }: QuickActionM
             {t(action.labelKey)}
           </DropdownMenuItem>
         ))}
+        {onEdit && (
+          <>
+            {actions.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              className="gap-2 text-xs"
+              onSelect={(event) => {
+                event.stopPropagation();
+                onEdit();
+              }}
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+              {t('actions.edit')}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Introduction
 
-**Clipboard Manager** is a lightweight, secure, and modern clipboard management tool built with **Rust (Tauri v2)** and **Vue 3**.
+**Clipo** is a lightweight, secure, and modern clipboard management tool built with **Rust (Tauri v2)** and **React**.
 
 It is designed to help you efficiently manage your copy history, supporting both text and images, while providing powerful search capabilities and privacy protection.
 
@@ -26,9 +26,9 @@ Supports not only text but also image formats perfectly. You can preview copied 
 
 We understand the sensitivity of clipboard data:
 
-- **Local Storage**: All data is stored only locally on your device (`~/.clipboard-manager/`) and is never uploaded to the cloud.
-- **Encrypted Storage**: The database uses AES-GCM advanced encryption standard, ensuring data cannot be read even if stolen.
-- **Sensitive Filtering**: Automatically identifies sensitive information like passwords and supports setting specific applications (e.g., 1Password) to be ignored.
+- **Local storage** keeps clipboard history, knowledge articles, and OpenCode sessions on your device under `~/.clipo/`.
+- **Sensitive items** can be marked in history. You can configure which applications Clipo should ignore.
+- **AI requests** go to the provider selected in Clipo Settings, including the context used for the request.
 
 ### ⚡ Ultimate Performance
 
@@ -44,6 +44,9 @@ We understand the sensitivity of clipboard data:
 
 - **Paste Stack**: Copy multiple items and paste them sequentially in a specific order. Perfect for form filling.
 - **OCR**: Extract text directly from images in your clipboard history (macOS & Windows).
+
+- **Capture** supports screenshot annotations, automatic scrolling screenshots, and screen recording where supported. See the [screenshot guide](./screenshot.md).
+- **Knowledge and chat** lets you edit Markdown articles and use the built-in OpenCode assistant with clipboard records or articles as context. See the [user guide](./user-guide.md#knowledge-and-chat).
 
 ## 🌍 Cross-Platform & Internationalization
 

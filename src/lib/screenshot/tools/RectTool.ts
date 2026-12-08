@@ -1,3 +1,4 @@
+import { dragShapeBounds } from '../annotationGeometry';
 import type { Point, RectShape, Shape, ToolState } from '../types';
 import { type BaseTool, genShapeId } from './BaseTool';
 
@@ -26,16 +27,19 @@ export class RectTool implements BaseTool {
     };
   }
 
-  onMouseMove(pos: Point, _state: ToolState): void {
+  onMouseMove(pos: Point, state: ToolState): void {
     if (!this.tempShape) return;
-    const x = Math.min(pos.x, this.startPos.x);
-    const y = Math.min(pos.y, this.startPos.y);
-    const w = Math.abs(pos.x - this.startPos.x);
-    const h = Math.abs(pos.y - this.startPos.y);
+    const { x, y, w, h } = dragShapeBounds(
+      this.startPos,
+      pos,
+      state.selection,
+      state.constrain ?? false
+    );
     this.tempShape = { ...this.tempShape, x, y, w, h };
   }
 
-  onMouseUp(_pos: Point, _state: ToolState): Shape | null {
+  onMouseUp(pos: Point, state: ToolState): Shape | null {
+    this.onMouseMove(pos, state);
     const shape = this.tempShape;
     this.tempShape = null;
     if (!shape || shape.w < 5 || shape.h < 5) return null;

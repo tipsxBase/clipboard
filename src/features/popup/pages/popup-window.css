@@ -1,0 +1,109 @@
+@reference '../../../app.css';
+
+.popup-panel {
+  @apply flex flex-col bg-background select-none;
+}
+
+.popup-searchbar {
+  @apply flex shrink-0 items-center gap-1.5 border-b border-border/70 bg-card px-2.5 py-2.5;
+}
+
+.popup-search-input {
+  @apply h-9 rounded-lg border-border bg-muted/55 pr-2 pl-9 text-sm;
+}
+
+.popup-scope {
+  @apply h-8 max-w-[36%] min-w-0 shrink-0 gap-1.5 px-1.5 text-xs text-muted-foreground;
+}
+
+.popup-body {
+  @apply flex min-h-0 flex-1 flex-col;
+}
+
+.popup-results {
+  @apply min-h-0 flex-1 overflow-y-auto px-2 py-1.5 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset;
+  scroll-padding-block: 6px;
+}
+
+.popup-result {
+  @apply relative my-0.5 flex min-w-0 items-center rounded-lg border border-transparent;
+}
+
+.popup-result[data-active='true'] {
+  @apply border-primary/15 bg-accent text-accent-foreground;
+}
+
+.popup-result-copy {
+  @apply flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset;
+}
+
+.popup-result-compact {
+  @apply min-h-8 py-0.5;
+}
+
+.popup-result-icon {
+  @apply relative grid size-7 shrink-0 place-items-center overflow-hidden rounded-md border border-border/70 bg-muted text-muted-foreground;
+}
+
+.popup-result-end {
+  @apply relative grid min-w-16 shrink-0 items-center justify-items-end pr-1.5;
+}
+
+.popup-result-meta,
+.popup-result-actions {
+  @apply col-start-1 row-start-1 flex items-center gap-1.5;
+}
+
+.popup-result-meta {
+  @apply text-[11px] text-muted-foreground;
+}
+
+.popup-result-actions {
+  @apply pointer-events-none gap-0 opacity-0;
+}
+
+.popup-result:hover .popup-result-actions,
+.popup-result:focus-within .popup-result-actions,
+.popup-result[data-active='true'] .popup-result-actions,
+.popup-result:has([data-state='open']) .popup-result-actions {
+  @apply pointer-events-auto opacity-100;
+}
+
+.popup-result:hover .popup-result-meta,
+.popup-result:focus-within .popup-result-meta,
+.popup-result[data-active='true'] .popup-result-meta,
+.popup-result:has([data-state='open']) .popup-result-meta {
+  @apply invisible;
+}
+
+.popup-empty {
+  @apply flex min-h-36 flex-col items-center justify-center gap-1.5 px-4 text-center text-sm text-muted-foreground;
+}
+
+.popup-empty > svg {
+  @apply mb-1 size-6;
+}
+
+.popup-preview {
+  @apply flex max-h-[58%] min-h-0 shrink-0 flex-col border-t border-border bg-card;
+}
+
+.popup-preview-header {
+  @apply flex shrink-0 items-center gap-1 px-2.5 py-1.5;
+}
+
+.popup-preview-html :where(pre, table) {
+  @apply max-w-full overflow-auto;
+}
+
+.popup-footer {
+  @apply flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 bg-card px-3 py-1 text-[11px] text-muted-foreground;
+}
+
+.popup-footer > span {
+  @apply flex items-center gap-1 whitespace-nowrap;
+}
+
+.popup-kbd {
+  @apply rounded border border-border/80 bg-background/65 px-1 font-mono text-[10px] leading-4 text-muted-foreground;
+}

@@ -1,0 +1,86 @@
+.clipo-workspace {
+  --workspace-rail-width: 3rem;
+  --workspace-chrome-height: 2.5rem;
+  --workspace-sidebar-width: min(14rem, calc((100vw - var(--workspace-rail-width)) * 0.4));
+}
+
+.clipo-workspace[data-window-frame='mac-overlay'] {
+  /* Keep the 23 px midpoint aligned with the native controls in main_window.rs. */
+  --workspace-chrome-height: 46px;
+}
+
+.clipo-workspace[data-module='knowledge'] {
+  --workspace-sidebar-width: min(
+    var(--knowledge-sidebar-preferred-width),
+    calc((100vw - var(--workspace-rail-width)) * 0.45)
+  );
+}
+
+.clipo-workspace .workspace-rail {
+  width: var(--workspace-rail-width);
+  padding-top: calc(var(--workspace-chrome-height) + 0.25rem);
+  background: var(--sidebar);
+}
+
+.workspace-module-sidebar {
+  width: var(--workspace-sidebar-width, 280px);
+  padding-top: var(--workspace-chrome-height, 0px);
+  background: var(--sidebar);
+}
+
+/* The right surface always starts at the window edge. Only reserve space inside
+   it when the controls migrate there or a custom window frame needs buttons. */
+.clipo-workspace[data-sidebar='collapsed'] .workspace-content,
+.clipo-workspace[data-window-frame='custom'] .workspace-content {
+  padding-top: var(--workspace-chrome-height);
+}
+
+.workspace-window-controls {
+  position: absolute;
+  z-index: 40;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: var(--workspace-chrome-height);
+  width: calc(var(--workspace-rail-width) + var(--workspace-sidebar-width));
+  max-width: 100%;
+  padding-inline: 0.5rem;
+  pointer-events: none;
+}
+
+.workspace-window-controls[data-sidebar='collapsed'] {
+  width: auto;
+}
+
+.workspace-window-controls .workspace-window-drag {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0.5rem;
+  pointer-events: auto;
+}
+
+.workspace-window-controls[data-sidebar='collapsed'] .workspace-window-drag {
+  min-width: 2.5rem;
+}
+
+@media (max-width: 24rem) {
+  .workspace-window-controls[data-sidebar='expanded'] {
+    width: auto;
+  }
+
+  .clipo-workspace[data-sidebar='expanded'] .workspace-content {
+    padding-top: var(--workspace-chrome-height);
+  }
+}
+
+@media (width < 40rem) {
+  .clipo-workspace[data-module='chat'] .workspace-window-controls {
+    width: auto;
+  }
+
+  .clipo-workspace[data-module='chat'] .workspace-content {
+    padding-top: var(--workspace-chrome-height);
+  }
+}

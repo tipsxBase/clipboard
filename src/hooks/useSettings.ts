@@ -5,11 +5,16 @@ import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useTranslation } from 'react-i18next';
 import i18next from '@/i18n/react';
 import { useToast } from '@/hooks/useToast';
+import {
+  DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS,
+  parseKnowledgeTrashRetentionDays,
+} from '@/lib/knowledgeTrashRetention';
 import type { AppConfig } from '@/types';
 
 const defaultConfig: AppConfig = {
   shortcut: 'CommandOrControl+Shift+V',
   max_history_size: 20,
+  knowledge_trash_retention_days: DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS,
   language: 'auto',
   theme: 'auto',
   compact_mode: false,
@@ -37,6 +42,9 @@ export function useSettings() {
   const [tempShortcut, setTempShortcut] = useState('');
   const [tempScreenshotShortcut, setTempScreenshotShortcut] = useState('');
   const [tempMaxSize, setTempMaxSize] = useState(20);
+  const [tempKnowledgeTrashRetentionDays, setTempKnowledgeTrashRetentionDays] = useState(
+    String(DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS)
+  );
   const [tempLanguage, setTempLanguage] = useState('auto');
   const [tempTheme, setTempTheme] = useState('auto');
   const [tempCompactMode, setTempCompactMode] = useState(false);
@@ -97,6 +105,12 @@ export function useSettings() {
     setTempShortcut(nextConfig.shortcut);
     setTempScreenshotShortcut(nextConfig.screenshot_shortcut || 'CommandOrControl+Shift+S');
     setTempMaxSize(nextConfig.max_history_size);
+    setTempKnowledgeTrashRetentionDays(
+      String(
+        parseKnowledgeTrashRetentionDays(String(nextConfig.knowledge_trash_retention_days)) ??
+          DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS
+      )
+    );
     setTempLanguage(nextConfig.language || 'auto');
     setTempTheme(nextConfig.theme || 'auto');
     setTempCompactMode(nextConfig.compact_mode || false);
@@ -127,31 +141,31 @@ export function useSettings() {
   }, [syncTempConfig]);
 
   const saveConfig = useCallback(async () => {
-    try {
-      await invoke('save_config', {
-        shortcut: tempShortcut,
-        maxHistorySize: tempMaxSize,
-        language: tempLanguage,
-        theme: tempTheme,
-        compactMode: tempCompactMode,
-        clearPinnedOnClear: tempClearPinnedOnClear,
-        clearCollectedOnClear: tempClearCollectedOnClear,
-        screenshotShortcut: tempScreenshotShortcut,
-        screenshotFormat: tempScreenshotFormat,
-        screenshotQuality: tempScreenshotQuality,
-        screenshotSaveAction: tempScreenshotSaveAction,
-        anthropicApiKey: tempApiKey || null,
-        aiModel: tempAiModel || null,
-        provider: tempProvider,
-        apiBaseUrl: tempBaseUrl || null,
-      });
-      await loadConfig();
-      setShowSettings(false);
-      showToast(t('toast.settingsSaved'));
-    } catch (error) {
-      console.error('Failed to save config:', error);
-      alert(t('toast.settingsSaveError') + error);
-    }
+    const knowledgeTrashRetentionDays = parseKnowledgeTrashRetentionDays(
+      tempKnowledgeTrashRetentionDays
+    );
+    if (knowledgeTrashRetentionDays === null)
+      throw new Error(t('settings.knowledgeTrashRetentionInvalid'));
+    await invoke('save_config', {
+      shortcut: tempShortcut,
+      maxHistorySize: tempMaxSize,
+      knowledgeTrashRetentionDays,
+      language: tempLanguage,
+      theme: tempTheme,
+      compactMode: tempCompactMode,
+      clearPinnedOnClear: tempClearPinnedOnClear,
+      clearCollectedOnClear: tempClearCollectedOnClear,
+      screenshotShortcut: tempScreenshotShortcut,
+      screenshotFormat: tempScreenshotFormat,
+      screenshotQuality: tempScreenshotQuality,
+      screenshotSaveAction: tempScreenshotSaveAction,
+      anthropicApiKey: tempApiKey || null,
+      aiModel: tempAiModel || null,
+      provider: tempProvider,
+      apiBaseUrl: tempBaseUrl || null,
+    });
+    await loadConfig();
+    showToast(t('toast.settingsSaved'));
   }, [
     loadConfig,
     showToast,
@@ -165,6 +179,7 @@ export function useSettings() {
     tempCompactMode,
     tempLanguage,
     tempMaxSize,
+    tempKnowledgeTrashRetentionDays,
     tempScreenshotFormat,
     tempScreenshotQuality,
     tempScreenshotSaveAction,
@@ -208,15 +223,13 @@ export function useSettings() {
 
   const startRecordingShortcut = useCallback(async () => {
     setIsRecording(true);
-    setTempShortcut(t('settings.recording'));
     await invoke('set_recording_shortcut', { isRecording: true });
-  }, [t]);
+  }, []);
 
   const startRecordingScreenshotShortcut = useCallback(async () => {
     setIsRecordingScreenshotShortcut(true);
-    setTempScreenshotShortcut(t('settings.recording'));
     await invoke('set_recording_screenshot_shortcut', { isRecording: true });
-  }, [t]);
+  }, []);
 
   const stopRecordingShortcut = useCallback(() => {
     setIsRecording(false);
@@ -256,6 +269,8 @@ export function useSettings() {
     setTempScreenshotShortcut,
     tempMaxSize,
     setTempMaxSize,
+    tempKnowledgeTrashRetentionDays,
+    setTempKnowledgeTrashRetentionDays,
     tempLanguage,
     setTempLanguage,
     tempTheme,

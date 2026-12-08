@@ -12,16 +12,40 @@
  */
 
 import React, { useEffect, useRef, useCallback } from 'react';
-import { listen } from '@tauri-apps/api/event';
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { emit, listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useTranslation } from 'react-i18next';
+import { Check, X } from 'lucide-react';
 
-import type { CaptureResult, AppConfig } from '../../../types';
-import type { SelectionRect, Point, Shape } from '../../../lib/screenshot/types';
+import type { CaptureResult, CaptureWindowInfo, AppConfig } from '../../../types';
+import type { DrawingConfig, SelectionRect, Point, Shape } from '../../../lib/screenshot/types';
+import {
+  clampPoint,
+  getShapeBounds,
+  hitsShape,
+  physicalDrawingConfig,
+  physicalSelection,
+  resizeShape,
+} from '../../../lib/screenshot/annotationGeometry';
+import {
+  captureBounds,
+  captureTiles,
+  desktopSelection,
+  dragSelection,
+  intersectSelection,
+  selectionCopyRequested,
+  viewportSelection,
+  windowSelectionAtPoint,
+  windowSnapRegion,
+} from '../../../lib/screenshot/selection';
 import { useScreenshotStore } from '../../../hooks/useScreenshotStore';
+import { readFrozenPixels } from '../../../lib/screenshot/frozenFrame';
 import { Toolbar } from '../components/Toolbar';
 import { Magnifier } from '../components/Magnifier';
 import { SizeInfo } from '../components/SizeInfo';
+import { RecordingCountdown } from '../components/RecordingCountdown';
+import { RecordingSelectionToolbar } from '../components/RecordingSelectionToolbar';
 import { TextInputOverlay } from '../components/TextInputOverlay';
 
 // 光标样式映射
@@ -38,6 +62,33 @@ const CURSOR_MAP: Record<string, string> = {
 };
 
 const HANDLE_SIZE = 8;
+
+type ScreenshotOperation = 'confirm' | 'copy' | 'save' | 'ocr' | 'scroll' | 'record' | 'compose';
+
+const captureModeLabels = {
+  capture: 'screenshot.captureMode',
+  scroll: 'screenshot.scrollMode',
+  record: 'screenshot.recordingMode',
+} as const;
+type CaptureMode = keyof typeof captureModeLabels;
+
+type OperationFeedback =
+  | { kind: 'progress' | 'error' | 'notice'; message: string }
+  | { kind: 'scroll_failed'; message: string }
+  | { kind: 'partial'; message: string; path: string };
+
+type ScrollingCapture =
+  | { kind: 'cancelled' }
+  | { kind: 'no_controls_space' }
+  | { kind: 'wheel_filter_unavailable' }
+  | { kind: 'unaligned' }
+  | { kind: 'complete'; path: string }
+  | { kind: 'partial'; path: string };
+
+type ExportedCapture = {
+  dataUrl: string;
+  format: 'png' | 'jpeg' | 'webp';
+};
 
 function getResizeHandles(sel: SelectionRect) {
   const { x, y, w, h } = sel;
@@ -85,7 +136,8 @@ function applyResizeHandle(
   handle: string,
   delta: Point,
   original: SelectionRect,
-  sf: { x: number; y: number }
+  sf: { x: number; y: number },
+  bounds: { w: number; h: number }
 ): SelectionRect {
   const dx = delta.x / sf.x;
   const dy = delta.y / sf.y;
@@ -126,7 +178,11 @@ function applyResizeHandle(
       w -= dx;
       break;
   }
-  return { x: Math.max(0, x), y: Math.max(0, y), w: Math.max(1, w), h: Math.max(1, h) };
+  x = Math.max(0, Math.min(x, bounds.w - 1));
+  y = Math.max(0, Math.min(y, bounds.h - 1));
+  w = Math.max(1, Math.min(w, bounds.w - x));
+  h = Math.max(1, Math.min(h, bounds.h - y));
+  return { x, y, w, h };
 }
 
 function isWebPSupported(): boolean {
@@ -141,58 +197,6 @@ function isWebPSupported(): boolean {
 // ============================================================
 
 type BBox = { x: number; y: number; w: number; h: number };
-
-/** 获取 shape 的包围盒（物理像素） */
-function getShapeBBox(shape: Shape): BBox {
-  switch (shape.type) {
-    case 'rect':
-      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
-    case 'ellipse':
-      return { x: shape.cx - shape.rx, y: shape.cy - shape.ry, w: shape.rx * 2, h: shape.ry * 2 };
-    case 'arrow': {
-      const x = Math.min(shape.x1, shape.x2);
-      const y = Math.min(shape.y1, shape.y2);
-      return {
-        x,
-        y,
-        w: Math.abs(shape.x2 - shape.x1) || 4,
-        h: Math.abs(shape.y2 - shape.y1) || 4,
-      };
-    }
-    case 'pen': {
-      if (!shape.points.length) return { x: 0, y: 0, w: 0, h: 0 };
-      let minX = Infinity,
-        minY = Infinity,
-        maxX = -Infinity,
-        maxY = -Infinity;
-      for (const p of shape.points) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      return { x: minX, y: minY, w: maxX - minX || 4, h: maxY - minY || 4 };
-    }
-    case 'text': {
-      const lineCount = (shape.text || ' ').split('\n').length;
-      return {
-        x: shape.x,
-        y: shape.y - shape.fontSize,
-        w: 160,
-        h: shape.fontSize * 1.4 * lineCount,
-      };
-    }
-    case 'blur':
-    case 'mosaic':
-      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
-  }
-}
-
-/** 点击测试（包围盒 + padding） */
-function hitTestShapeBBox(px: number, py: number, shape: Shape, padding = 8): boolean {
-  const { x, y, w, h } = getShapeBBox(shape);
-  return px >= x - padding && px <= x + w + padding && py >= y - padding && py <= y + h + padding;
-}
 
 /** 获取包围盒的 8 个 resize 句柄 */
 function getShapeHandles(bbox: BBox) {
@@ -242,6 +246,7 @@ function moveShapeBy(shape: Shape, dx: number, dy: number): Shape {
     case 'pen':
       return { ...shape, points: shape.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     case 'text':
+    case 'number':
       return { ...shape, x: shape.x + dx, y: shape.y + dy };
     case 'blur':
       return { ...shape, x: shape.x + dx, y: shape.y + dy };
@@ -250,110 +255,21 @@ function moveShapeBy(shape: Shape, dx: number, dy: number): Shape {
   }
 }
 
-/** 调整 shape 大小（从拖拽起始 shape + 总 delta 计算，避免累积误差） */
-function resizeShapeBy(shape: Shape, handle: string, delta: { x: number; y: number }): Shape {
-  const dx = delta.x,
-    dy = delta.y;
-  if (shape.type === 'rect') {
-    let { x, y, w, h } = shape;
-    switch (handle) {
-      case 'nw':
-        x += dx;
-        y += dy;
-        w -= dx;
-        h -= dy;
-        break;
-      case 'n':
-        y += dy;
-        h -= dy;
-        break;
-      case 'ne':
-        y += dy;
-        w += dx;
-        h -= dy;
-        break;
-      case 'e':
-        w += dx;
-        break;
-      case 'se':
-        w += dx;
-        h += dy;
-        break;
-      case 's':
-        h += dy;
-        break;
-      case 'sw':
-        x += dx;
-        w -= dx;
-        h += dy;
-        break;
-      case 'w':
-        x += dx;
-        w -= dx;
-        break;
-    }
-    return { ...shape, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(4, w), h: Math.max(4, h) };
-  }
-  if (shape.type === 'ellipse') {
-    const bbox = getShapeBBox(shape);
-    let { x, y, w, h } = bbox;
-    switch (handle) {
-      case 'nw':
-        x += dx;
-        y += dy;
-        w -= dx;
-        h -= dy;
-        break;
-      case 'n':
-        y += dy;
-        h -= dy;
-        break;
-      case 'ne':
-        y += dy;
-        w += dx;
-        h -= dy;
-        break;
-      case 'e':
-        w += dx;
-        break;
-      case 'se':
-        w += dx;
-        h += dy;
-        break;
-      case 's':
-        h += dy;
-        break;
-      case 'sw':
-        x += dx;
-        w -= dx;
-        h += dy;
-        break;
-      case 'w':
-        x += dx;
-        w -= dx;
-        break;
-    }
-    w = Math.max(4, w);
-    h = Math.max(4, h);
-    return { ...shape, cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 };
-  }
-  return shape;
-}
-
 /** 在 annotation canvas 上绘制选中图形的高亮框 + 句柄 */
-function renderShapeSelection(ctx: CanvasRenderingContext2D, shape: Shape) {
-  const bbox = getShapeBBox(shape);
+function renderShapeSelection(ctx: CanvasRenderingContext2D, shape: Shape, scale: number) {
+  const bbox = getShapeBounds(shape, ctx);
   const { x, y, w, h } = bbox;
   ctx.save();
   ctx.strokeStyle = '#1890ff';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([5, 3]);
-  ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
+  ctx.lineWidth = scale;
+  ctx.setLineDash([5 * scale, 3 * scale]);
+  const padding = 3 * scale;
+  ctx.strokeRect(x - padding, y - padding, w + padding * 2, h + padding * 2);
   ctx.setLineDash([]);
-  const hs = 5;
+  const hs = 4 * scale;
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#1890ff';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = scale;
   const handles = isResizableShape(shape) ? getShapeHandles(bbox) : [];
   handles.forEach(({ x: hx, y: hy }) => {
     ctx.fillRect(hx - hs, hy - hs, hs * 2, hs * 2);
@@ -362,8 +278,79 @@ function renderShapeSelection(ctx: CanvasRenderingContext2D, shape: Shape) {
   ctx.restore();
 }
 
+function screenshotViewport() {
+  return { w: window.innerWidth, h: window.innerHeight };
+}
+
+async function loadFrozenCanvas(capture: CaptureResult): Promise<HTMLCanvasElement> {
+  const pixels = await readFrozenPixels(capture);
+  const canvas = document.createElement('canvas');
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Screenshot canvas is unavailable');
+  context.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+async function composeFrozenRegion(
+  area: SelectionRect,
+  captures: CaptureResult[],
+  owner: CaptureResult,
+  background: HTMLCanvasElement,
+  tooLarge: string
+) {
+  const { tiles, width, height } = captureTiles(area, captures);
+  if (!tiles.length || width < 1 || height < 1) return null;
+  // WebKit caps canvas backing storage, including transparent gaps between displays.
+  if (width > 16384 || height > 16384 || width * height > 67_108_864) {
+    throw new Error(tooLarge);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  // CaptureCraft v0.24.4 uses nearest-neighbour when lifting lower-density tiles.
+  ctx.imageSmoothingEnabled = false;
+  await Promise.all(
+    tiles.map(async ({ capture, source, destination }) => {
+      if (!source.w || !source.h || !destination.w || !destination.h) return;
+      const image = capture.id === owner.id ? background : await loadFrozenCanvas(capture);
+      ctx.drawImage(
+        image,
+        source.x,
+        source.y,
+        source.w,
+        source.h,
+        destination.x,
+        destination.y,
+        destination.w,
+        destination.h
+      );
+    })
+  );
+  return { canvas, tiles };
+}
+
 export default function ScreenshotWindow() {
-  useTranslation();
+  const [session, setSession] = React.useState(0);
+  useEffect(() => {
+    const screenId = new URLSearchParams(window.location.search).get('screen_id');
+    if (screenId === null) return;
+    const subscription = listen(
+      'screenshot-capture-ended',
+      () => setSession((current) => current + 1),
+      { target: { kind: 'WebviewWindow', label: `screenshot_${screenId}` } }
+    );
+    return () => void subscription.then((dispose) => dispose()).catch(console.error);
+  }, []);
+  return <ScreenshotCaptureSession key={session} />;
+}
+
+function ScreenshotCaptureSession() {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLCanvasElement>(null);
   const maskRef = useRef<HTMLCanvasElement>(null);
@@ -372,10 +359,12 @@ export default function ScreenshotWindow() {
   const store = useScreenshotStore();
   const {
     isReady,
+    currentCapture,
     selection,
     activeToolType,
     shapes,
     isDrawing,
+    isSelecting,
     drawingConfig,
     screenshotFormat,
     screenshotQuality,
@@ -397,6 +386,7 @@ export default function ScreenshotWindow() {
     setIsSelecting,
     setActiveTool,
     addShape,
+    setShapes,
     setIsDrawing,
     setMousePos,
     setPixelColor,
@@ -406,6 +396,7 @@ export default function ScreenshotWindow() {
     setScreenshotQuality,
     setScreenshotSaveAction,
     updateShape,
+    commitShapeUpdate,
     removeShape,
     undo,
     redo,
@@ -422,12 +413,29 @@ export default function ScreenshotWindow() {
   const isDraggingRef = useRef(false);
   const isResizingRef = useRef(false);
   const currentSelRef = useRef<SelectionRect | null>(null);
+  const spansDisplaysRef = useRef(false);
+  const compositeRef = useRef<{ canvas: HTMLCanvasElement; preview: SelectionRect } | null>(null);
+  const [mode, setMode] = React.useState<CaptureMode>('capture');
+  const [recordingAvailable, setRecordingAvailable] = React.useState(false);
+  const [recordingCountdown, setRecordingCountdown] = React.useState(false);
+  const [spansDisplays, setSpansDisplays] = React.useState(false);
+  const currentScreenIdRef = useRef<number | null>(null);
+  const loadedCapturePathRef = useRef<string | null>(null);
+  const pointerSampleFrameRef = useRef<number | null>(null);
+  const pendingPointerSampleRef = useRef<Point | null>(null);
+  const nativePointerTrackingRef = useRef(false);
+  const operationRef = useRef<ScreenshotOperation | null>(null);
+  const hoverWindowIdRef = useRef<string | null>(null);
+  const pendingWindowSelectionRef = useRef<SelectionRect | null>(null);
   // 避免 stale closure：用 ref 跟踪 isDrawing / isSelecting、15
   const isDrawingRef = useRef(false);
   const isSelectingRef = useRef(false);
 
   // 图形选中交互状态
   const [selectedShapeId, setSelectedShapeIdState] = React.useState<string | null>(null);
+  const [operation, setOperation] = React.useState<ScreenshotOperation | null>(null);
+  const [feedback, setFeedback] = React.useState<OperationFeedback | null>(null);
+  const [hoveredWindow, setHoveredWindow] = React.useState<CaptureWindowInfo | null>(null);
   const selectedShapeIdRef = useRef<string | null>(null);
   const setSelectedShapeId = React.useCallback((id: string | null) => {
     selectedShapeIdRef.current = id;
@@ -453,12 +461,12 @@ export default function ScreenshotWindow() {
 
   // ==================== 渲染遮罩 ====================
   const renderMask = useCallback(
-    (sel: SelectionRect | null, selecting: boolean) => {
+    (sel: SelectionRect | null, selecting: boolean, scaleOverride?: { x: number; y: number }) => {
       const cvs = maskRef.current;
       if (!cvs) return;
       const ctx = cvs.getContext('2d');
       if (!ctx) return;
-      const sf = scaleFactor;
+      const sf = scaleOverride ?? scaleFactor;
 
       ctx.clearRect(0, 0, cvs.width, cvs.height);
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -509,21 +517,34 @@ export default function ScreenshotWindow() {
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     // 使用 getState() 读取最新 shapes/bgCanvas，避免 stale closure 问题
-    const { shapes: latestShapes, bgCanvas: latestBg } = useScreenshotStore.getState();
-    toolManager.renderShapes(ctx, latestShapes, latestBg ?? undefined);
-    // 绘制选中图形高亮
-    const selId = selectedShapeIdRef.current;
-    if (selId) {
-      const selShape = latestShapes.find((s) => s.id === selId);
-      if (selShape) renderShapeSelection(ctx, selShape);
+    const { shapes: latestShapes, bgCanvas: latestBg, textInput } = useScreenshotStore.getState();
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    const editingId = textInput?.original?.id;
+    const visibleShapes = editingId
+      ? latestShapes.filter((shape) => shape.id !== editingId)
+      : latestShapes;
+    const selectedArea = currentSelRef.current;
+    if (selectedArea) {
+      const { x, y, w, h } = physicalSelection(selectedArea, scaleFactor);
+      toolManager.renderShapes(ctx, visibleShapes, latestBg ?? undefined);
+      if (isDrawingRef.current) toolManager.renderTemp(ctx);
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const right = Math.min(cvs.width, x + w);
+      const bottom = Math.min(cvs.height, y + h);
+      ctx.clearRect(0, 0, cvs.width, top);
+      ctx.clearRect(0, bottom, cvs.width, cvs.height - bottom);
+      ctx.clearRect(0, top, left, bottom - top);
+      ctx.clearRect(right, top, cvs.width - right, bottom - top);
     }
-    if (isDrawingRef.current) toolManager.renderTemp(ctx);
-  }, [toolManager]); // 使用 getState() 所以不需要 shapes/bgCanvas 作为依赖
+    const selectedShape = visibleShapes.find((shape) => shape.id === selectedShapeIdRef.current);
+    if (selectedArea && selectedShape) renderShapeSelection(ctx, selectedShape, scaleFactor.x);
+  }, [scaleFactor, toolManager]);
 
-  // shapes 或 selectedShapeId 改变时重绘 annotation canvas
   useEffect(() => {
-    requestAnimationFrame(renderAnnotation);
-  }, [renderAnnotation, shapes, selectedShapeId]);
+    const frame = requestAnimationFrame(renderAnnotation);
+    return () => cancelAnimationFrame(frame);
+  }, [renderAnnotation, selection, shapes, selectedShapeId, textInput]);
 
   // ==================== 像素颜色 ====================
   const updatePixelColor = useCallback(
@@ -546,6 +567,34 @@ export default function ScreenshotWindow() {
     [setPixelColor]
   );
 
+  const schedulePointerSample = useCallback(
+    (logical: Point | null) => {
+      pendingPointerSampleRef.current = logical;
+      if (pointerSampleFrameRef.current !== null) return;
+
+      pointerSampleFrameRef.current = requestAnimationFrame(() => {
+        pointerSampleFrameRef.current = null;
+        const pending = pendingPointerSampleRef.current;
+        const { mousePos, scaleFactor, isReady } = useScreenshotStore.getState();
+        if (!isReady || (pending?.x === mousePos?.x && pending?.y === mousePos?.y)) return;
+        setMousePos(pending);
+        if (pending) updatePixelColor(pending.x * scaleFactor.x, pending.y * scaleFactor.y);
+      });
+    },
+    [setMousePos, updatePixelColor]
+  );
+
+  useEffect(
+    () => () => {
+      if (pointerSampleFrameRef.current !== null) {
+        cancelAnimationFrame(pointerSampleFrameRef.current);
+        pointerSampleFrameRef.current = null;
+      }
+      pendingPointerSampleRef.current = null;
+    },
+    []
+  );
+
   // ==================== 坐标转换 ====================
   const toPhysical = useCallback(
     (clientX: number, clientY: number): Point => ({
@@ -563,68 +612,179 @@ export default function ScreenshotWindow() {
     [scaleFactor]
   );
 
+  const textEditorRef = useRef<HTMLTextAreaElement>(null);
+  const commitTextDraft = useCallback(() => {
+    const input = textEditorRef.current;
+    if (input && useScreenshotStore.getState().textInput) {
+      completeTextInput(input.value);
+    }
+  }, [completeTextInput]);
+
+  const annotationToolState = useCallback(
+    (selection: SelectionRect | null, constrain: boolean) => ({
+      drawingConfig: physicalDrawingConfig(drawingConfig, scaleFactor),
+      selection: selection ? physicalSelection(selection, scaleFactor) : null,
+      constrain,
+      nextNumber:
+        activeToolType === 'number'
+          ? shapesRef.current.reduce(
+              (highest, shape) =>
+                shape.type === 'number' ? Math.max(highest, shape.value) : highest,
+              0
+            ) + 1
+          : undefined,
+    }),
+    [activeToolType, drawingConfig, scaleFactor]
+  );
+
+  const hitAnnotation = useCallback(
+    (x: number, y: number, shape: Shape, padding = 4) =>
+      hitsShape(
+        shape,
+        { x, y },
+        padding * scaleFactor.x,
+        annotationRef.current?.getContext('2d') ?? undefined
+      ),
+    [scaleFactor.x]
+  );
+
+  const findAnnotationAt = useCallback(
+    (point: Point, includeHollowInterior: boolean): Shape | undefined => {
+      const annotations = useScreenshotStore.getState().shapes;
+      let hollow: Shape | undefined;
+      for (let index = annotations.length - 1; index >= 0; index -= 1) {
+        const shape = annotations[index];
+        if (hitAnnotation(point.x, point.y, shape)) return shape;
+        if (
+          !hollow &&
+          includeHollowInterior &&
+          (shape.type === 'rect' || shape.type === 'ellipse') &&
+          shape.fillColor === 'transparent' &&
+          hitsShape({ ...shape, fillColor: shape.strokeColor }, point, 0)
+        ) {
+          hollow = shape;
+        }
+      }
+      return hollow;
+    },
+    [hitAnnotation]
+  );
+
   // ==================== 鼠标事件 ====================
+  const publishSelection = useCallback(
+    (selection: SelectionRect | null) => {
+      if (!currentCapture) return;
+      const desktopRegion = selection
+        ? desktopSelection(currentCapture, screenshotViewport(), selection)
+        : null;
+      const crosses =
+        desktopRegion !== null &&
+        useScreenshotStore
+          .getState()
+          .captures.some(
+            (capture) =>
+              capture.id !== currentCapture.id &&
+              intersectSelection(desktopRegion, captureBounds(capture)) !== null
+          );
+      if (crosses || spansDisplaysRef.current) {
+        void emit('screenshot-selection-preview', {
+          id: currentCapture.id,
+          region: crosses ? desktopRegion : null,
+        }).catch(console.error);
+      }
+      spansDisplaysRef.current = crosses;
+      setSpansDisplays(crosses);
+    },
+    [currentCapture]
+  );
+
   const handleMouseDown = useCallback(
-    (e: MouseEvent) => {
-      if (e.button !== 0) return;
+    (e: PointerEvent) => {
+      if (e.button !== 0 || !useScreenshotStore.getState().isReady || operationRef.current) return;
       // 如果点击来自工具栏/文本输入等 UI 元素（data-no-interaction），则忽略
       // React 的 onMouseDown.stopPropagation() 无法阻止 native addEventListener，必须在这里手动过滤
       if ((e.target as HTMLElement).closest('[data-no-interaction]')) return;
       e.preventDefault();
       e.stopPropagation();
 
+      if (useScreenshotStore.getState().textInput) {
+        commitTextDraft();
+        return;
+      }
+
       const phys = toPhysical(e.clientX, e.clientY);
       const sel = currentSelRef.current;
+      const viewport = screenshotViewport();
+      const target =
+        !sel &&
+        currentCapture &&
+        windowSelectionAtPoint(currentCapture, { x: e.clientX, y: e.clientY }, viewport);
+      const desktopWindow =
+        target && windowSnapRegion(target.window, useScreenshotStore.getState().captures);
+      pendingWindowSelectionRef.current =
+        desktopWindow && currentCapture
+          ? viewportSelection(currentCapture, viewport, desktopWindow)
+          : null;
+      containerRef.current?.setPointerCapture(e.pointerId);
 
-      // 工具模式
+      const drawOverAnnotation = Boolean(activeToolType && e.altKey);
+      if (!drawOverAnnotation && sel && sel.w > 10 && sel.h > 10) {
+        const selected = useScreenshotStore
+          .getState()
+          .shapes.find((shape) => shape.id === selectedShapeIdRef.current);
+        if (selected && isResizableShape(selected)) {
+          const handle = hitTestShapeHandle(
+            phys.x,
+            phys.y,
+            getShapeBounds(selected),
+            7 * scaleFactor.x
+          );
+          if (handle) {
+            isResizingShapeRef.current = true;
+            shapeResizeHandleRef.current = handle;
+            shapeInteractStartMouseRef.current = phys;
+            shapeInteractStartShapeRef.current = selected;
+            return;
+          }
+        }
+
+        const existing = findAnnotationAt(phys, !activeToolType);
+        if (existing) {
+          if (activeToolType) setActiveTool(null);
+          setSelectedShapeId(existing.id);
+          isDraggingShapeRef.current = true;
+          shapeInteractStartMouseRef.current = phys;
+          shapeInteractStartShapeRef.current = existing;
+          return;
+        }
+        setSelectedShapeId(null);
+      }
+
       if (activeToolType && sel) {
+        const toolState = annotationToolState(sel, e.shiftKey);
+        const bounds = toolState.selection!;
+        const point = clampPoint(phys, bounds);
+        if (point.x !== phys.x || point.y !== phys.y) return;
         if (activeToolType === 'text') {
-          toolManager.onMouseDown(phys, { drawingConfig, selection: sel });
-          setTextInput({ pos: phys, config: drawingConfig });
+          const fontHeight = toolState.drawingConfig.fontSize * 1.2;
+          setTextInput({
+            pos: {
+              x: Math.min(point.x, bounds.x + bounds.w - Math.min(bounds.w, 96 * scaleFactor.x)),
+              y: Math.min(point.y, bounds.y + bounds.h - Math.min(bounds.h, fontHeight)),
+            },
+            config: toolState.drawingConfig,
+          });
         } else {
+          dragStartRef.current = phys;
           isDrawingRef.current = true;
           setIsDrawing(true);
-          toolManager.onMouseDown(phys, { drawingConfig, selection: sel });
+          toolManager.onMouseDown(point, toolState);
         }
         return;
       }
 
-      // 选区操作（调整/移动）—— 仅在无活动工具且无图形被命中时才触发
-      // 图形交互：无活动工具 + 有选区 + 有图形时
-      if (!activeToolType && sel && sel.w > 10 && sel.h > 10) {
-        // 先测试当前选中图形的 resize 句柄
-        const curSelId = selectedShapeIdRef.current;
-        if (curSelId) {
-          const curShape = shapesRef.current.find((s) => s.id === curSelId);
-          if (curShape && isResizableShape(curShape)) {
-            const bbox = getShapeBBox(curShape);
-            const handle = hitTestShapeHandle(phys.x, phys.y, bbox);
-            if (handle) {
-              isResizingShapeRef.current = true;
-              shapeResizeHandleRef.current = handle;
-              shapeInteractStartMouseRef.current = { ...phys };
-              shapeInteractStartShapeRef.current = { ...curShape } as Shape;
-              return;
-            }
-          }
-        }
-        // 命中测试所有图形（后绘制的优先）
-        const currentShapes = shapesRef.current;
-        for (let i = currentShapes.length - 1; i >= 0; i--) {
-          if (hitTestShapeBBox(phys.x, phys.y, currentShapes[i])) {
-            setSelectedShapeId(currentShapes[i].id);
-            isDraggingShapeRef.current = true;
-            shapeInteractStartMouseRef.current = { ...phys };
-            shapeInteractStartShapeRef.current = { ...currentShapes[i] } as Shape;
-            return;
-          }
-        }
-        // 没命中任何图形 → 取消选中，然后继续检查选区交互
-        setSelectedShapeId(null);
-      }
-
       // 选区操作（调整/移动）
-      if (sel && sel.w > 10 && sel.h > 10) {
+      if (sel && !spansDisplaysRef.current && sel.w > 10 && sel.h > 10) {
         const hit = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
         if (hit) {
           if (hit === 'move') {
@@ -640,6 +800,10 @@ export default function ScreenshotWindow() {
       }
 
       // 新建选区
+      if (compositeRef.current) return;
+      setFeedback(null);
+      publishSelection(null);
+      emit('selection-started', { id: currentScreenIdRef.current }).catch(console.error);
       isSelectingRef.current = true;
       setIsSelecting(true);
       selStartRef.current = phys;
@@ -653,8 +817,12 @@ export default function ScreenshotWindow() {
       setSelection(newSel);
     },
     [
+      annotationToolState,
+      commitTextDraft,
+      findAnnotationAt,
       activeToolType,
-      drawingConfig,
+      currentCapture,
+      publishSelection,
       scaleFactor,
       toolManager,
       toPhysical,
@@ -663,18 +831,21 @@ export default function ScreenshotWindow() {
       setIsDrawing,
       setTextInput,
       setSelectedShapeId,
+      setActiveTool,
     ]
   );
 
   const handleMouseMove = useCallback(
-    (e: MouseEvent) => {
+    (e: PointerEvent) => {
       const phys = toPhysical(e.clientX, e.clientY);
       const logical = toLogical(phys.x, phys.y);
-      setMousePos(logical);
-      updatePixelColor(phys.x, phys.y);
+      if (!nativePointerTrackingRef.current && !currentSelRef.current && !isSelectingRef.current) {
+        schedulePointerSample(logical);
+      }
 
       if (isDrawingRef.current && activeToolType) {
-        toolManager.onMouseMove(phys, { drawingConfig, selection: currentSelRef.current });
+        const toolState = annotationToolState(currentSelRef.current, e.shiftKey);
+        toolManager.onMouseMove(clampPoint(phys, toolState.selection), toolState);
         requestAnimationFrame(renderAnnotation);
         return;
       }
@@ -684,8 +855,8 @@ export default function ScreenshotWindow() {
         const dy = phys.y - dragStartRef.current.y;
         const orig = selOrigRef.current;
         const newSel: SelectionRect = {
-          x: orig.x + dx / scaleFactor.x,
-          y: orig.y + dy / scaleFactor.y,
+          x: Math.max(0, Math.min(orig.x + dx / scaleFactor.x, window.innerWidth - orig.w)),
+          y: Math.max(0, Math.min(orig.y + dy / scaleFactor.y, window.innerHeight - orig.h)),
           w: orig.w,
           h: orig.h,
         };
@@ -715,10 +886,12 @@ export default function ScreenshotWindow() {
           x: phys.x - shapeInteractStartMouseRef.current.x,
           y: phys.y - shapeInteractStartMouseRef.current.y,
         };
-        const newShape = resizeShapeBy(
+        const selection = currentSelRef.current;
+        const newShape = resizeShape(
           shapeInteractStartShapeRef.current,
           shapeResizeHandleRef.current,
-          delta
+          delta,
+          selection ? physicalSelection(selection, scaleFactor) : null
         );
         updateShape(newShape.id, () => newShape);
         requestAnimationFrame(renderAnnotation);
@@ -734,7 +907,8 @@ export default function ScreenshotWindow() {
           resizeHandleRef.current,
           delta,
           selOrigRef.current,
-          scaleFactor
+          scaleFactor,
+          { w: window.innerWidth, h: window.innerHeight }
         );
         currentSelRef.current = newSel;
         setSelection(newSel);
@@ -743,97 +917,119 @@ export default function ScreenshotWindow() {
       }
 
       if (isSelectingRef.current) {
-        const x = Math.min(phys.x, selStartRef.current.x);
-        const y = Math.min(phys.y, selStartRef.current.y);
-        const w = Math.abs(phys.x - selStartRef.current.x);
-        const h = Math.abs(phys.y - selStartRef.current.y);
-        const newSel: SelectionRect = {
-          x: x / scaleFactor.x,
-          y: y / scaleFactor.y,
-          w: w / scaleFactor.x,
-          h: h / scaleFactor.y,
-        };
+        const newSel = dragSelection(
+          toLogical(selStartRef.current.x, selStartRef.current.y),
+          logical
+        );
+        publishSelection(newSel);
         currentSelRef.current = newSel;
         setSelection(newSel);
         renderMask(newSel, true);
         return;
       }
 
-      // 更新光标
+      if (!currentSelRef.current && currentCapture) {
+        const hovered = windowSelectionAtPoint(currentCapture, logical, screenshotViewport());
+        const hoveredId = hovered?.window.id ?? null;
+        if (hoverWindowIdRef.current !== hoveredId) {
+          hoverWindowIdRef.current = hoveredId;
+          setHoveredWindow(hovered?.window ?? null);
+          renderMask(hovered?.selection ?? null, true);
+        }
+      }
+
       const sel = currentSelRef.current;
       if (containerRef.current) {
-        debugger;
         let cursor = activeToolType ? toolManager.getCursor() : 'crosshair';
-        if (!activeToolType && sel && sel.w > 10 && sel.h > 10) {
-          // 检查选中图形的 resize 句柄
-          const curSelId = selectedShapeIdRef.current;
-          if (curSelId) {
-            const curShape = shapesRef.current.find((s) => s.id === curSelId);
-            if (curShape && isResizableShape(curShape)) {
-              const handle = hitTestShapeHandle(phys.x, phys.y, getShapeBBox(curShape));
-              if (handle) {
-                cursor = CURSOR_MAP[handle] ?? 'nwse-resize';
-              } else if (hitTestShapeBBox(phys.x, phys.y, curShape, 4)) {
-                cursor = 'move';
-              } else {
-                // 检查其他图形
-                const hovered = shapesRef.current
-                  .slice()
-                  .reverse()
-                  .find((s) => hitTestShapeBBox(phys.x, phys.y, s, 4));
-                if (hovered) cursor = 'move';
-                else {
-                  const selHit = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
-                  if (selHit) cursor = CURSOR_MAP[selHit] ?? 'crosshair';
-                }
-              }
-            } else {
-              const hovered = shapesRef.current
-                .slice()
-                .reverse()
-                .find((s) => hitTestShapeBBox(phys.x, phys.y, s, 4));
-              if (hovered) cursor = 'move';
-              else {
-                const selHit = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
-                if (selHit) cursor = CURSOR_MAP[selHit] ?? 'crosshair';
-              }
-            }
-          } else {
-            const hovered = shapesRef.current
-              .slice()
-              .reverse()
-              .find((s) => hitTestShapeBBox(phys.x, phys.y, s, 4));
-            if (hovered) cursor = 'move';
-            else {
-              const selHit = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
-              if (selHit) cursor = CURSOR_MAP[selHit] ?? 'crosshair';
-            }
+        if (sel && !(activeToolType && e.altKey)) {
+          const selected = shapesRef.current.find(
+            (shape) => shape.id === selectedShapeIdRef.current
+          );
+          const handle =
+            selected && isResizableShape(selected)
+              ? hitTestShapeHandle(phys.x, phys.y, getShapeBounds(selected), 7 * scaleFactor.x)
+              : null;
+          if (handle) cursor = CURSOR_MAP[handle] ?? cursor;
+          else if (findAnnotationAt(phys, !activeToolType)) cursor = 'move';
+          else if (!activeToolType) {
+            const selectionHandle = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
+            if (selectionHandle) cursor = CURSOR_MAP[selectionHandle] ?? cursor;
           }
-        } else if (!activeToolType && sel) {
-          const selHit = hitTestSelection(phys.x, phys.y, sel, scaleFactor);
-          if (selHit) cursor = CURSOR_MAP[selHit] ?? 'crosshair';
         }
         containerRef.current.style.cursor = cursor;
       }
     },
     [
+      annotationToolState,
+      findAnnotationAt,
       activeToolType,
       scaleFactor,
-      drawingConfig,
       toolManager,
       toPhysical,
       toLogical,
       renderAnnotation,
       renderMask,
-      setMousePos,
-      updatePixelColor,
+      schedulePointerSample,
+      currentCapture,
+      publishSelection,
       setSelection,
       updateShape,
     ]
   );
 
+  const showComposite = useCallback(
+    async (capture: CaptureResult, region: SelectionRect) => {
+      const bg = bgRef.current;
+      if (!bg || operationRef.current) return;
+      operationRef.current = 'compose';
+      setOperation('compose');
+      setFeedback({ kind: 'progress', message: t('screenshot.processing') });
+      try {
+        const viewport = screenshotViewport();
+        const result = await composeFrozenRegion(
+          desktopSelection(capture, viewport, region),
+          useScreenshotStore.getState().captures,
+          capture,
+          bg,
+          t('screenshot.selectionTooLarge')
+        );
+        if (currentSelRef.current !== region) return;
+        if (!result) throw new Error(t('screenshot.loadFailed'));
+        const canvas = result.canvas;
+        const fit = Math.min(
+          (viewport.w * 0.92) / canvas.width,
+          (viewport.h * 0.84) / canvas.height
+        );
+        const w = canvas.width * fit;
+        const h = canvas.height * fit;
+        const preview = { x: (viewport.w - w) / 2, y: (viewport.h - h) / 2, w, h };
+        const ctx = bg.getContext('2d');
+        if (!ctx) throw new Error(t('screenshot.loadFailed'));
+        ctx.clearRect(0, 0, bg.width, bg.height);
+        ctx.drawImage(
+          canvas,
+          preview.x * scaleFactor.x,
+          preview.y * scaleFactor.y,
+          w * scaleFactor.x,
+          h * scaleFactor.y
+        );
+        compositeRef.current = { canvas, preview };
+        currentSelRef.current = preview;
+        setSelection(preview);
+        renderMask(preview, true);
+        setFeedback(null);
+      } catch (error) {
+        setFeedback({ kind: 'error', message: String(error) });
+      } finally {
+        operationRef.current = null;
+        setOperation(null);
+      }
+    },
+    [renderMask, scaleFactor, setSelection, t]
+  );
+
   const handleMouseUp = useCallback(
-    (e: MouseEvent) => {
+    (e: PointerEvent) => {
       if (e.button !== 0) return;
       const phys = toPhysical(e.clientX, e.clientY);
 
@@ -841,18 +1037,35 @@ export default function ScreenshotWindow() {
       if (isDrawingRef.current && activeToolType && activeToolType !== 'text') {
         isDrawingRef.current = false;
         setIsDrawing(false);
+        const toolState = annotationToolState(currentSelRef.current, e.shiftKey);
         const shape = toolManager.onMouseUp(
-          phys,
-          { drawingConfig, selection: currentSelRef.current },
+          clampPoint(phys, toolState.selection),
+          toolState,
           bgCanvas ?? undefined
         );
-        if (shape) addShape(shape);
+        if (shape) {
+          addShape(shape);
+        } else {
+          const origin = dragStartRef.current;
+          const click =
+            Math.hypot((phys.x - origin.x) / scaleFactor.x, (phys.y - origin.y) / scaleFactor.y) <
+            4;
+          const existing = click && !e.altKey ? findAnnotationAt(phys, true) : undefined;
+          if (existing) {
+            setActiveTool(null);
+            setSelectedShapeId(existing.id);
+          }
+        }
         requestAnimationFrame(renderAnnotation);
         return;
       }
 
       // 图形拖拽 / 缩放结束
       if (isDraggingShapeRef.current || isResizingShapeRef.current) {
+        const originalShape = shapeInteractStartShapeRef.current;
+        if (originalShape) {
+          commitShapeUpdate(originalShape.id, originalShape);
+        }
         isDraggingShapeRef.current = false;
         isResizingShapeRef.current = false;
         shapeResizeHandleRef.current = null;
@@ -865,64 +1078,95 @@ export default function ScreenshotWindow() {
         isDraggingRef.current = false;
         isResizingRef.current = false;
         resizeHandleRef.current = null;
-        const sel = currentSelRef.current;
-        if (sel) renderMask(sel, false);
+        if (currentSelRef.current) renderMask(currentSelRef.current, false);
         return;
       }
+
       if (isSelectingRef.current) {
         isSelectingRef.current = false;
         setIsSelecting(false);
-        const sel = currentSelRef.current;
-        if (!sel || sel.w < 10 || sel.h < 10) {
-          const bg = bgRef.current;
-          if (bg) {
-            const fullSel: SelectionRect = {
-              x: 0,
-              y: 0,
-              w: bg.width / scaleFactor.x,
-              h: bg.height / scaleFactor.y,
-            };
-            currentSelRef.current = fullSel;
-            setSelection(fullSel);
-            renderMask(fullSel, false);
-          }
-        } else {
-          renderMask(sel, false);
+        const start = toLogical(selStartRef.current.x, selStartRef.current.y);
+        const end = { x: e.clientX, y: e.clientY };
+        const dragged = dragSelection(start, end);
+        const fullDisplay = { x: 0, y: 0, ...screenshotViewport() };
+        const region =
+          Math.hypot(dragged.w, dragged.h) <= 4
+            ? (pendingWindowSelectionRef.current ?? fullDisplay)
+            : dragged;
+        const desktopRegion =
+          currentCapture && desktopSelection(currentCapture, fullDisplay, region);
+        const crossesDisplay = Boolean(
+          desktopRegion &&
+          currentCapture &&
+          useScreenshotStore
+            .getState()
+            .captures.some(
+              (candidate) =>
+                candidate.id !== currentCapture.id &&
+                intersectSelection(desktopRegion, captureBounds(candidate))
+            )
+        );
+        const nextSelection = crossesDisplay ? region : intersectSelection(fullDisplay, region);
+        currentSelRef.current = nextSelection;
+        hoverWindowIdRef.current = null;
+        setHoveredWindow(null);
+        setSelection(nextSelection);
+        publishSelection(nextSelection);
+        renderMask(nextSelection, Boolean(crossesDisplay));
+        pendingWindowSelectionRef.current = null;
+        if (crossesDisplay && currentCapture && nextSelection) {
+          void showComposite(currentCapture, nextSelection);
         }
       }
     },
     [
+      annotationToolState,
+      scaleFactor.x,
+      scaleFactor.y,
+      findAnnotationAt,
+      setActiveTool,
+      setSelectedShapeId,
       activeToolType,
-      scaleFactor,
-      drawingConfig,
       bgCanvas,
       toolManager,
       toPhysical,
+      toLogical,
+      currentCapture,
+      publishSelection,
+      showComposite,
       addShape,
       renderAnnotation,
       renderMask,
       setIsDrawing,
       setIsSelecting,
       setSelection,
+      commitShapeUpdate,
     ]
   );
 
   const handleDoubleClick = useCallback(
     (e: MouseEvent) => {
+      if (
+        operationRef.current ||
+        (e.target instanceof Element && e.target.closest('[data-no-interaction]'))
+      )
+        return;
       const phys = toPhysical(e.clientX, e.clientY);
-      // 双击文字图形时重新编辑
-      const currentShapes = shapesRef.current;
-      for (let i = currentShapes.length - 1; i >= 0; i--) {
-        const s = currentShapes[i];
-        if (s.type === 'text' && hitTestShapeBBox(phys.x, phys.y, s)) {
-          removeShape(s.id);
-          setSelectedShapeId(null);
-          setTextInput({
-            pos: { x: s.x, y: s.y },
-            config: { ...drawingConfig, strokeColor: s.color, fontSize: s.fontSize },
-          });
-          return;
-        }
+      const existing = findAnnotationAt(phys, false);
+      if (existing?.type === 'text' && currentSelRef.current) {
+        setActiveTool(null);
+        setSelectedShapeId(existing.id);
+        setTextInput({
+          pos: { x: existing.x, y: existing.y },
+          config: {
+            ...drawingConfig,
+            strokeColor: existing.color,
+            fontSize: existing.fontSize,
+            fontFamily: existing.fontFamily,
+          },
+          original: existing,
+        });
+        return;
       }
       // 双击空白区域：如果还没有选区则全屏选中
       if (!currentSelRef.current) {
@@ -940,75 +1184,86 @@ export default function ScreenshotWindow() {
       }
     },
     [
+      findAnnotationAt,
+      setActiveTool,
       scaleFactor,
       setSelection,
       renderMask,
       drawingConfig,
-      removeShape,
       setSelectedShapeId,
       setTextInput,
       toPhysical,
     ]
   );
 
-  // ==================== 键盘快捷键 ====================
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        // 有选中图形先取消选中，再 Esc 关闭
-        if (selectedShapeIdRef.current) {
-          setSelectedShapeId(null);
-          return;
-        }
-        invoke('close_capture').catch(console.error);
-        return;
-      }
-      if (e.key === 'Enter') {
-        handleConfirm();
-        return;
-      }
-      // Delete / Backspace 删除选中图形
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedShapeIdRef.current) {
-        const id = selectedShapeIdRef.current;
-        setSelectedShapeId(null);
-        removeShape(id);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [undo, redo, removeShape, setSelectedShapeId]);
+  const cancelPointer = useCallback(() => {
+    if (isSelectingRef.current) {
+      isSelectingRef.current = false;
+      pendingWindowSelectionRef.current = null;
+      currentSelRef.current = null;
+      setIsSelecting(false);
+      setSelection(null);
+      publishSelection(null);
+      renderMask(null, false);
+    }
+    if (isDrawingRef.current) {
+      isDrawingRef.current = false;
+      toolManager.setActiveTool(activeToolType);
+      setIsDrawing(false);
+      renderAnnotation();
+    }
+    isDraggingRef.current = false;
+    isResizingRef.current = false;
+    const originalShape = shapeInteractStartShapeRef.current;
+    if (originalShape) {
+      updateShape(originalShape.id, () => originalShape);
+    }
+    isDraggingShapeRef.current = false;
+    isResizingShapeRef.current = false;
+    shapeInteractStartShapeRef.current = null;
+    shapeResizeHandleRef.current = null;
+  }, [
+    activeToolType,
+    publishSelection,
+    renderAnnotation,
+    renderMask,
+    setIsDrawing,
+    setIsSelecting,
+    setSelection,
+    toolManager,
+    updateShape,
+  ]);
 
   // ==================== 绑定 Canvas 事件 ====================
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    container.addEventListener('mousedown', handleMouseDown);
-    container.addEventListener('mousemove', handleMouseMove);
-    container.addEventListener('mouseup', handleMouseUp);
+    container.addEventListener('pointerdown', handleMouseDown);
+    container.addEventListener('pointermove', handleMouseMove);
+    container.addEventListener('pointerup', handleMouseUp);
+    container.addEventListener('pointercancel', cancelPointer);
     container.addEventListener('dblclick', handleDoubleClick);
     return () => {
-      container.removeEventListener('mousedown', handleMouseDown);
-      container.removeEventListener('mousemove', handleMouseMove);
-      container.removeEventListener('mouseup', handleMouseUp);
+      container.removeEventListener('pointerdown', handleMouseDown);
+      container.removeEventListener('pointermove', handleMouseMove);
+      container.removeEventListener('pointerup', handleMouseUp);
+      container.removeEventListener('pointercancel', cancelPointer);
       container.removeEventListener('dblclick', handleDoubleClick);
     };
-  }, [handleMouseDown, handleMouseMove, handleMouseUp, handleDoubleClick]);
+  }, [cancelPointer, handleMouseDown, handleMouseMove, handleMouseUp, handleDoubleClick]);
 
   // ==================== 加载截图数据 ====================
   const loadCapture = useCallback(
-    async (cap: CaptureResult) => {
+    async (cap: CaptureResult, isLive: () => boolean = () => true) => {
+      setIsReady(false);
+      setMousePos(null);
       const bgCvs = bgRef.current;
       const maskCvs = maskRef.current;
       const annCvs = annotationRef.current;
       if (!bgCvs || !maskCvs || !annCvs) return;
 
+      const pixels = await readFrozenPixels(cap);
+      if (!isLive()) return;
       bgCvs.width = cap.width;
       bgCvs.height = cap.height;
       maskCvs.width = cap.width;
@@ -1017,159 +1272,879 @@ export default function ScreenshotWindow() {
       annCvs.height = cap.height;
 
       const rect = bgCvs.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        throw new Error('Screenshot canvas has no visible size');
+      }
       const sf = { x: cap.width / rect.width, y: cap.height / rect.height };
       setScaleFactor(sf);
 
-      await new Promise<void>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => {
-          const ctx = bgCvs.getContext('2d', { willReadFrequently: true });
-          ctx?.drawImage(img, 0, 0, cap.width, cap.height);
-          resolve();
-        };
-        img.onerror = reject;
-        img.src = convertFileSrc(cap.path);
-      });
+      const ctx = bgCvs.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Screenshot canvas is unavailable');
+      ctx.putImageData(pixels, 0, 0);
 
-      const maskCtx = maskCvs.getContext('2d');
-      if (maskCtx) {
-        maskCtx.fillStyle = 'rgba(0,0,0,0.5)';
-        maskCtx.fillRect(0, 0, cap.width, cap.height);
-      }
+      const suggestedSelection = cap.suggested_selection
+        ? viewportSelection(cap, screenshotViewport(), {
+            ...cap.suggested_selection,
+            x: cap.x + cap.suggested_selection.x,
+            y: cap.y + cap.suggested_selection.y,
+          })
+        : null;
+      currentSelRef.current = null;
+      hoverWindowIdRef.current = null;
+      setSelection(null);
+      renderMask(suggestedSelection, true, sf);
+      setFeedback(null);
       setIsReady(true);
     },
-    [setScaleFactor, setIsReady]
+    [renderMask, setIsReady, setMousePos, setScaleFactor, setSelection]
   );
 
   // ==================== 截屏初始化 ====================
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-
+    let disposed = false;
+    let presentationFrame: number | undefined;
+    const unlisteners: Array<() => void> = [];
+    const subscribe = async (subscription: Promise<() => void>) => {
+      const unlisten = await subscription;
+      if (disposed) unlisten();
+      else unlisteners.push(unlisten);
+    };
+    const reportLoadError = (error: unknown) => {
+      if (!disposed) {
+        setFeedback({ kind: 'error', message: `${t('screenshot.loadFailed')}: ${String(error)}` });
+      }
+    };
     const init = async () => {
       try {
-        const config = await invoke<AppConfig>('get_config').catch(() => ({}) as AppConfig);
-        setScreenshotFormat((config.screenshot_format as 'png' | 'jpeg' | 'webp') ?? 'png');
-        setScreenshotQuality(config.screenshot_quality ?? 90);
-        setScreenshotSaveAction(
-          (config.screenshot_save_action as 'clipboard' | 'file' | 'both') ?? 'clipboard'
+        void invoke<AppConfig>('get_config')
+          .catch(() => ({}) as AppConfig)
+          .then((config) => {
+            if (disposed) return;
+            setScreenshotFormat((config.screenshot_format as 'png' | 'jpeg' | 'webp') ?? 'png');
+            setScreenshotQuality(config.screenshot_quality ?? 90);
+            setScreenshotSaveAction(
+              (config.screenshot_save_action as 'clipboard' | 'file' | 'both') ?? 'clipboard'
+            );
+          });
+
+        const screenIdParam = new URLSearchParams(window.location.search).get('screen_id');
+        const parsedScreenId = screenIdParam === null ? NaN : Number(screenIdParam);
+        currentScreenIdRef.current = Number.isFinite(parsedScreenId) ? parsedScreenId : null;
+
+        const processCaptures = async (captures: CaptureResult[]) => {
+          if (disposed) return;
+          const screenId = currentScreenIdRef.current;
+          const capture =
+            screenId === null
+              ? captures[0]
+              : captures.find((candidate) => candidate.id === screenId);
+          if (!capture) {
+            console.error('Could not find capture for screen:', screenId);
+            return;
+          }
+
+          setCaptures(captures);
+          setCurrentCapture(capture);
+          if (loadedCapturePathRef.current === capture.path) return;
+          loadedCapturePathRef.current = capture.path;
+          try {
+            await loadCapture(capture, () => !disposed);
+            if (disposed) return;
+            await invoke('capture_overlay_ready', { framePath: capture.path });
+          } catch (error) {
+            loadedCapturePathRef.current = null;
+            throw error;
+          }
+        };
+
+        const selectionEvents = subscribe(
+          listen<{ id: number | null }>('selection-started', (event) => {
+            if (event.payload.id === currentScreenIdRef.current) return;
+
+            spansDisplaysRef.current = false;
+            setSpansDisplays(false);
+            const composite = compositeRef.current;
+            const capture = useScreenshotStore.getState().currentCapture;
+            if (composite && capture) {
+              compositeRef.current = null;
+              void loadCapture(capture, () => !disposed).catch(reportLoadError);
+            }
+            currentSelRef.current = null;
+            hoverWindowIdRef.current = null;
+            pendingWindowSelectionRef.current = null;
+            selectedShapeIdRef.current = null;
+            isSelectingRef.current = false;
+            isDrawingRef.current = false;
+            isDraggingRef.current = false;
+            isResizingRef.current = false;
+            isDraggingShapeRef.current = false;
+            isResizingShapeRef.current = false;
+            setSelectedShapeId(null);
+            setSelection(null);
+            setHoveredWindow(null);
+            setShapes([]);
+            setActiveTool(null);
+            setIsSelecting(false);
+            setIsDrawing(false);
+            useScreenshotStore.getState().commandQueue.clear();
+            renderMask(null, false);
+          })
         );
 
-        unlisten = await listen<{ captures: CaptureResult[] }>(
-          'screenshot-ready',
-          async (event) => {
-            const caps = event.payload.captures;
-            setCaptures(caps);
-            const cap = caps[0];
-            if (!cap) return;
-            setCurrentCapture(cap);
-            await new Promise((r) => requestAnimationFrame(r));
-            await loadCapture(cap);
-          }
+        const previewEvents = subscribe(
+          listen<{ id: number; region: SelectionRect | null }>(
+            'screenshot-selection-preview',
+            ({ payload }) => {
+              const { currentCapture, isReady, scaleFactor } = useScreenshotStore.getState();
+              if (!currentCapture || !isReady || currentCapture.id === payload.id) return;
+              const visible =
+                payload.region && intersectSelection(payload.region, captureBounds(currentCapture));
+              renderMask(
+                visible ? viewportSelection(currentCapture, screenshotViewport(), visible) : null,
+                true,
+                scaleFactor
+              );
+            }
+          )
         );
+
+        const pointerEvents =
+          currentScreenIdRef.current === null
+            ? Promise.resolve()
+            : subscribe(
+                listen<Point>(
+                  'screenshot-pointer-moved',
+                  ({ payload }) => {
+                    nativePointerTrackingRef.current = true;
+                    const { currentCapture } = useScreenshotStore.getState();
+                    if (!currentCapture || currentSelRef.current || isSelectingRef.current) return;
+
+                    const bounds = captureBounds(currentCapture);
+                    const inside =
+                      payload.x >= bounds.x &&
+                      payload.x < bounds.x + bounds.w &&
+                      payload.y >= bounds.y &&
+                      payload.y < bounds.y + bounds.h;
+                    if (!inside) {
+                      schedulePointerSample(null);
+                      return;
+                    }
+                    const { x, y } = viewportSelection(currentCapture, screenshotViewport(), {
+                      ...payload,
+                      w: 0,
+                      h: 0,
+                    });
+                    schedulePointerSample({ x, y });
+                  },
+                  {
+                    target: {
+                      kind: 'WebviewWindow',
+                      label: `screenshot_${currentScreenIdRef.current}`,
+                    },
+                  }
+                )
+              );
+
+        const captureEvents = subscribe(
+          listen<CaptureResult[]>('screenshot-captured', (event) => {
+            void processCaptures(event.payload).catch(reportLoadError);
+          })
+        );
+        const presentationEvents =
+          currentScreenIdRef.current === null
+            ? Promise.resolve()
+            : subscribe(
+                listen<string>(
+                  'screenshot-overlay-presented',
+                  ({ payload: framePath }) => {
+                    if (loadedCapturePathRef.current !== framePath) return;
+                    if (presentationFrame !== undefined) cancelAnimationFrame(presentationFrame);
+                    // Keep the native preview over the WebView through its first visible paint.
+                    presentationFrame = requestAnimationFrame(() => {
+                      presentationFrame = requestAnimationFrame(() => {
+                        if (disposed || loadedCapturePathRef.current !== framePath) return;
+                        void invoke('capture_overlay_painted', { framePath }).catch(console.error);
+                      });
+                    });
+                  },
+                  {
+                    target: {
+                      kind: 'WebviewWindow',
+                      label: `screenshot_${currentScreenIdRef.current}`,
+                    },
+                  }
+                )
+              );
+        await Promise.all([
+          selectionEvents,
+          previewEvents,
+          captureEvents,
+          pointerEvents,
+          presentationEvents,
+        ]);
+        if (disposed) return;
 
         // 尝试获取已有截图数据
         const existing = await invoke<CaptureResult[]>('get_capture_data').catch(
           (): CaptureResult[] => []
         );
         if (existing.length > 0) {
-          setCaptures(existing);
-          const cap = existing[0];
-          setCurrentCapture(cap);
-          await new Promise((r) => requestAnimationFrame(r));
-          await loadCapture(cap);
+          await processCaptures(existing);
         }
-
-        await invoke('screenshot_window_ready').catch(() => {});
       } catch (err) {
-        console.error('Screenshot init error:', err);
+        reportLoadError(err);
       }
     };
 
     init();
     return () => {
-      unlisten?.();
+      disposed = true;
+      if (presentationFrame !== undefined) cancelAnimationFrame(presentationFrame);
+      unlisteners.forEach((unlisten) => unlisten());
+      loadedCapturePathRef.current = null;
+      nativePointerTrackingRef.current = false;
       reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ==================== 导出 ====================
-  const exportCanvas = useCallback(async (): Promise<string> => {
+  const exportCanvas = useCallback(async (): Promise<ExportedCapture | null> => {
+    commitTextDraft();
     const sel = currentSelRef.current;
-    if (!sel) return '';
+    if (!sel) return null;
     const bgCvs = bgRef.current;
-    const annCvs = annotationRef.current;
-    if (!bgCvs || !annCvs) return '';
+    if (!bgCvs || !currentCapture) return null;
 
-    const sf = scaleFactor;
-    const sx = Math.round(sel.x * sf.x);
-    const sy = Math.round(sel.y * sf.y);
-    const sw = Math.round(sel.w * sf.x);
-    const sh = Math.round(sel.h * sf.y);
+    const composite = compositeRef.current;
+    const result = composite
+      ? null
+      : await composeFrozenRegion(
+          desktopSelection(currentCapture, screenshotViewport(), sel),
+          useScreenshotStore.getState().captures,
+          currentCapture,
+          bgCvs,
+          t('screenshot.selectionTooLarge')
+        );
+    if (!composite && !result) return null;
+    const tmpCanvas = result?.canvas ?? document.createElement('canvas');
+    if (composite) {
+      tmpCanvas.width = composite.canvas.width;
+      tmpCanvas.height = composite.canvas.height;
+    }
+    const ctx = tmpCanvas.getContext('2d');
+    if (!ctx) return null;
+    if (composite) ctx.drawImage(composite.canvas, 0, 0);
 
-    const tmpCanvas = document.createElement('canvas');
-    tmpCanvas.width = sw;
-    tmpCanvas.height = sh;
-    const ctx = tmpCanvas.getContext('2d')!;
-    ctx.drawImage(bgCvs, sx, sy, sw, sh, 0, 0, sw, sh);
-    ctx.drawImage(annCvs, sx, sy, sw, sh, 0, 0, sw, sh);
+    // Render committed shapes only. The interactive canvas also contains handles and previews.
+    const layer = composite
+      ? {
+          source: {
+            x: composite.preview.x * scaleFactor.x,
+            y: composite.preview.y * scaleFactor.y,
+            w: composite.preview.w * scaleFactor.x,
+            h: composite.preview.h * scaleFactor.y,
+          },
+          destination: { x: 0, y: 0, w: tmpCanvas.width, h: tmpCanvas.height },
+        }
+      : result?.tiles.find(({ capture }) => capture.id === currentCapture.id);
+    const { shapes } = useScreenshotStore.getState();
+    if (layer && shapes.length) {
+      const annotations = document.createElement('canvas');
+      annotations.width = bgCvs.width;
+      annotations.height = bgCvs.height;
+      const annotationContext = annotations.getContext('2d');
+      if (!annotationContext) throw new Error(t('screenshot.loadFailed'));
+      toolManager.renderShapes(annotationContext, shapes, bgCvs);
+      const { source, destination } = layer;
+      ctx.drawImage(
+        annotations,
+        source.x,
+        source.y,
+        source.w,
+        source.h,
+        destination.x,
+        destination.y,
+        destination.w,
+        destination.h
+      );
+    }
 
     const fmt = screenshotFormat === 'webp' && !isWebPSupported() ? 'png' : screenshotFormat;
     const quality = fmt === 'png' ? 1 : screenshotQuality / 100;
-    return tmpCanvas.toDataURL(`image/${fmt}`, quality);
-  }, [scaleFactor, screenshotFormat, screenshotQuality]);
+    return {
+      dataUrl: tmpCanvas.toDataURL(`image/${fmt}`, quality),
+      format: fmt,
+    };
+  }, [
+    commitTextDraft,
+    currentCapture,
+    scaleFactor,
+    screenshotFormat,
+    screenshotQuality,
+    t,
+    toolManager,
+  ]);
 
-  const handleConfirm = useCallback(async () => {
-    try {
-      const dataUrl = await exportCanvas();
-      if (!dataUrl) return;
-      if (screenshotSaveAction === 'clipboard' || screenshotSaveAction === 'both') {
-        await invoke('save_captured_image', {
-          base64Data: dataUrl,
-          format: screenshotFormat,
-          quality: screenshotQuality,
+  const runOperation = useCallback(
+    async (kind: ScreenshotOperation, message: string, task: () => Promise<void>) => {
+      if (operationRef.current) return;
+      operationRef.current = kind;
+      setOperation(kind);
+      setFeedback({ kind: 'progress', message });
+      try {
+        await task();
+      } catch (error) {
+        console.error(`Screenshot ${kind} failed:`, error);
+        const errorPrefix =
+          kind === 'save' ? t('screenshot.saveFailed') : t('screenshot.operationFailed');
+        setFeedback({
+          kind: 'error',
+          message: `${errorPrefix}${error instanceof Error ? error.message : String(error)}`,
         });
+      } finally {
+        operationRef.current = null;
+        setOperation(null);
       }
-      if (screenshotSaveAction === 'file' || screenshotSaveAction === 'both') {
-        await invoke('save_screenshot_to_file', {
-          base64Data: dataUrl,
-          format: screenshotFormat,
-        }).catch(() => {});
+    },
+    [t]
+  );
+
+  const persistCapture = useCallback(
+    async (exported: ExportedCapture) =>
+      invoke<string>('save_captured_image', {
+        base64Data: exported.dataUrl,
+        format: exported.format,
+        quality: screenshotQuality,
+      }),
+    [screenshotQuality]
+  );
+
+  const copyImagePath = useCallback(
+    (savedPath: string) =>
+      invoke('set_clipboard_item', {
+        content: savedPath,
+        kind: 'image',
+        id: null,
+        htmlContent: null,
+        screenshotId: null,
+      }),
+    []
+  );
+
+  const addImageToHistory = useCallback(
+    (savedPath: string) =>
+      invoke('add_to_history', {
+        content: savedPath,
+        kind: 'image',
+      }),
+    []
+  );
+
+  const handleConfirm = useCallback(() => {
+    void runOperation('confirm', t('screenshot.processing'), async () => {
+      const exported = await exportCanvas();
+      if (!exported) throw new Error('No screenshot selection');
+      const savedPath = await persistCapture(exported);
+
+      if (screenshotSaveAction === 'clipboard' || screenshotSaveAction === 'both') {
+        await copyImagePath(savedPath);
+      } else {
+        await addImageToHistory(savedPath);
       }
       await invoke('close_capture');
-    } catch (err) {
-      console.error('Confirm error:', err);
-    }
-  }, [exportCanvas, screenshotFormat, screenshotQuality, screenshotSaveAction]);
+    });
+  }, [
+    addImageToHistory,
+    copyImagePath,
+    exportCanvas,
+    persistCapture,
+    runOperation,
+    screenshotSaveAction,
+    t,
+  ]);
 
-  const handleDownload = useCallback(async () => {
-    try {
-      const dataUrl = await exportCanvas();
-      if (!dataUrl) return;
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `screenshot-${Date.now()}.${screenshotFormat}`;
-      a.click();
-    } catch (err) {
-      console.error('Download error:', err);
-    }
-  }, [exportCanvas, screenshotFormat]);
+  const handleCopy = useCallback(() => {
+    void runOperation('copy', t('screenshot.copying'), async () => {
+      const exported = await exportCanvas();
+      if (!exported) throw new Error('No screenshot selection');
+      const savedPath = await persistCapture(exported);
+      await copyImagePath(savedPath);
+      await invoke('close_capture');
+    });
+  }, [copyImagePath, exportCanvas, persistCapture, runOperation, t]);
+
+  const handleSave = useCallback(() => {
+    void runOperation('save', t('screenshot.saving'), async () => {
+      const exported = await exportCanvas();
+      if (!exported) throw new Error('No screenshot selection');
+      const savedPath = await invoke<string | null>('save_captured_image_as', {
+        base64Data: exported.dataUrl,
+        format: exported.format,
+        quality: screenshotQuality,
+      });
+      if (!savedPath) {
+        setFeedback(null);
+        return;
+      }
+      await revealItemInDir(savedPath).catch(console.error);
+      await invoke('close_capture');
+    });
+  }, [exportCanvas, runOperation, screenshotQuality, t]);
+
+  const handleOcr = useCallback(() => {
+    void runOperation('ocr', t('screenshot.recognizing'), async () => {
+      const exported = await exportCanvas();
+      if (!exported) throw new Error('No screenshot selection');
+      const text = (
+        await invoke<string>('ocr_image', {
+          imagePath: exported.dataUrl,
+        })
+      ).trim();
+      if (!text) throw new Error(t('screenshot.ocrEmpty'));
+
+      await invoke('set_clipboard_item', {
+        content: text,
+        kind: 'text',
+        id: null,
+        htmlContent: null,
+        screenshotId: null,
+      });
+      await invoke('close_capture');
+    });
+  }, [exportCanvas, runOperation, t]);
+
+  const handleScrollCapture = useCallback(() => {
+    if (spansDisplaysRef.current) return;
+    void runOperation('scroll', t('screenshot.scrollPointerHint'), async () => {
+      const selectedRegion = currentSelRef.current;
+      if (!selectedRegion || !currentCapture) {
+        throw new Error('No screenshot selection');
+      }
+      if (shapesRef.current.length > 0) {
+        throw new Error(t('screenshot.scrollAnnotationsUnsupported'));
+      }
+
+      const region = desktopSelection(currentCapture, screenshotViewport(), selectedRegion);
+      const result = await invoke<ScrollingCapture>('capture_scrolling_screenshot', {
+        screenId: currentCapture.id,
+        x: region.x - currentCapture.x,
+        y: region.y - currentCapture.y,
+        width: region.w,
+        height: region.h,
+        labels: {
+          hint: t('screenshot.scrollPointerHint'),
+          stop: t('screenshot.stopScrolling'),
+          resume: t('screenshot.resumeScrolling'),
+          confirm: t('screenshot.scrollConfirm'),
+          cancel: t('screenshot.scrollCancel'),
+          paused: t('screenshot.scrollCapturePaused'),
+          bottom: t('screenshot.scrollCaptureBottom'),
+          partial: t('screenshot.scrollReviewPartial'),
+        },
+      });
+
+      switch (result.kind) {
+        case 'cancelled':
+          await invoke('close_capture');
+          return;
+        case 'no_controls_space':
+        case 'wheel_filter_unavailable':
+        case 'unaligned': {
+          const message = {
+            no_controls_space: 'screenshot.scrollControlsSpace',
+            wheel_filter_unavailable: 'screenshot.scrollWheelFilterUnavailable',
+            unaligned: 'screenshot.scrollUnaligned',
+          } as const;
+          containerRef.current?.focus({ preventScroll: true });
+          setFeedback({ kind: 'scroll_failed', message: t(message[result.kind]) });
+          return;
+        }
+      }
+
+      try {
+        await copyImagePath(result.path);
+      } catch (error) {
+        await invoke('start_capture').catch(console.error);
+        setFeedback({
+          kind: 'partial',
+          message: `${t('screenshot.operationFailed')}${String(error)}`,
+          path: result.path,
+        });
+        return;
+      }
+      await invoke('close_capture');
+    });
+  }, [copyImagePath, currentCapture, runOperation, t]);
 
   const handleCancel = useCallback(() => {
+    if (operationRef.current) return;
     invoke('close_capture').catch(console.error);
   }, []);
+
+  const handleReselect = useCallback(() => {
+    if (operationRef.current) return;
+    setFeedback(null);
+    publishSelection(null);
+    const hadComposite = compositeRef.current !== null;
+    compositeRef.current = null;
+    currentSelRef.current = null;
+    hoverWindowIdRef.current = null;
+    pendingWindowSelectionRef.current = null;
+    setSelectedShapeId(null);
+    setSelection(null);
+    setHoveredWindow(null);
+    setShapes([]);
+    setActiveTool(null);
+    useScreenshotStore.getState().commandQueue.clear();
+    renderMask(null, false);
+    if (hadComposite && currentCapture) {
+      void runOperation('compose', t('screenshot.processing'), () => loadCapture(currentCapture));
+    }
+  }, [
+    currentCapture,
+    loadCapture,
+    publishSelection,
+    renderMask,
+    runOperation,
+    setActiveTool,
+    setSelectedShapeId,
+    setSelection,
+    setShapes,
+    t,
+  ]);
+
+  const resizeRecordingSelection = (width: number, height: number) => {
+    const previous = currentSelRef.current;
+    if (!previous || operationRef.current || spansDisplaysRef.current) return;
+    const viewport = screenshotViewport();
+    const w = Math.min(width, viewport.w);
+    const h = Math.min(height, viewport.h);
+    const next = {
+      x: Math.max(0, Math.min(previous.x, viewport.w - w)),
+      y: Math.max(0, Math.min(previous.y, viewport.h - h)),
+      w,
+      h,
+    };
+    currentSelRef.current = next;
+    setSelection(next);
+    publishSelection(next);
+    renderMask(next, false);
+  };
+
+  const startRecordingAfterCountdown = useCallback(() => {
+    setRecordingCountdown(false);
+    const selected = currentSelRef.current;
+    if (!selected || !currentCapture || !recordingAvailable || spansDisplaysRef.current) return;
+    if (selected.w * scaleFactor.x < 32 || selected.h * scaleFactor.y < 32) return;
+    const region = desktopSelection(currentCapture, screenshotViewport(), selected);
+    void runOperation('record', t('screenshot.recordingStarting'), () =>
+      invoke<void>('start_screen_recording', {
+        screenId: currentCapture.id,
+        region: {
+          x: region.x - currentCapture.x,
+          y: region.y - currentCapture.y,
+          width: region.w,
+          height: region.h,
+        },
+      })
+    );
+  }, [currentCapture, recordingAvailable, runOperation, scaleFactor.x, scaleFactor.y, t]);
+
+  const handleStartRecording = useCallback(() => {
+    const selected = currentSelRef.current;
+    if (!selected || !recordingAvailable || spansDisplaysRef.current || operationRef.current)
+      return;
+    if (selected.w * scaleFactor.x >= 32 && selected.h * scaleFactor.y >= 32) {
+      setRecordingCountdown(true);
+    }
+  }, [recordingAvailable, scaleFactor.x, scaleFactor.y]);
+
+  const cancelRecordingCountdown = useCallback(() => setRecordingCountdown(false), []);
+
+  useEffect(() => {
+    let disposed = false;
+    void invoke<boolean>('screen_recording_available')
+      .then((available) => {
+        if (!disposed) setRecordingAvailable(available === true);
+      })
+      .catch(console.error);
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  const selectMode = useCallback(
+    (next: CaptureMode) => {
+      if (operationRef.current || next === mode) return;
+      if (shapesRef.current.length > 0 || textInput) handleReselect();
+      setTextInput(null);
+      setActiveTool(null);
+      setFeedback(null);
+      setMode(next);
+      void emit('screenshot-mode-changed', next).catch(console.error);
+    },
+    [handleReselect, mode, setActiveTool, setTextInput, textInput]
+  );
+
+  useEffect(() => {
+    const subscription = listen<CaptureMode>('screenshot-mode-changed', ({ payload }) => {
+      setMode(payload);
+    });
+    return () => void subscription.then((dispose) => dispose()).catch(console.error);
+  }, []);
+
+  // ==================== 键盘快捷键 ====================
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (recordingCountdown) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cancelRecordingCountdown();
+        }
+        return;
+      }
+      if (
+        e.target instanceof Element &&
+        e.target.closest('textarea, input, select, [contenteditable="true"]')
+      )
+        return;
+      if (
+        e.key === 'Enter' &&
+        e.target instanceof Element &&
+        e.target.closest('button, [data-scroll-action]')
+      )
+        return;
+      if (operationRef.current) return;
+
+      const key = e.key.toLowerCase();
+      const modifier = e.metaKey || e.ctrlKey;
+
+      if (mode === 'record' && (e.key === 'Enter' || modifier)) {
+        if (e.key === 'Enter' && !e.repeat && !isSelectingRef.current && !isDrawingRef.current) {
+          e.preventDefault();
+          handleStartRecording();
+        }
+        return;
+      }
+
+      if (
+        mode === 'scroll' &&
+        feedback?.kind !== 'scroll_failed' &&
+        selectionCopyRequested(e) &&
+        currentSelRef.current &&
+        !isSelectingRef.current &&
+        !isDrawingRef.current &&
+        !spansDisplaysRef.current
+      ) {
+        e.preventDefault();
+        handleScrollCapture();
+        return;
+      }
+
+      if (modifier && key === 'c') {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+      if (modifier && key === 's') {
+        e.preventDefault();
+        handleSave();
+        return;
+      }
+      if (modifier && e.shiftKey && key === 'o') {
+        e.preventDefault();
+        handleOcr();
+        return;
+      }
+      if (modifier && e.shiftKey && key === 'l') {
+        e.preventDefault();
+        selectMode('scroll');
+        return;
+      }
+      if (modifier && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (modifier && key === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (selectedShapeIdRef.current) {
+          setSelectedShapeId(null);
+        } else if (activeToolType) {
+          setActiveTool(null);
+        } else {
+          handleCancel();
+        }
+        return;
+      }
+      if (
+        selectionCopyRequested(e) &&
+        currentSelRef.current &&
+        !isSelectingRef.current &&
+        !isDrawingRef.current
+      ) {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+      if (!modifier && key === 'r') {
+        e.preventDefault();
+        handleReselect();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedShapeIdRef.current) {
+        const id = selectedShapeIdRef.current;
+        setSelectedShapeId(null);
+        removeShape(id);
+        return;
+      }
+
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const logicalStep = e.shiftKey ? 10 : 1;
+      const logicalDelta = {
+        x: e.key === 'ArrowLeft' ? -logicalStep : e.key === 'ArrowRight' ? logicalStep : 0,
+        y: e.key === 'ArrowUp' ? -logicalStep : e.key === 'ArrowDown' ? logicalStep : 0,
+      };
+
+      const selectedId = selectedShapeIdRef.current;
+      if (selectedId) {
+        const before = shapesRef.current.find((shape) => shape.id === selectedId);
+        if (!before) return;
+        const after = moveShapeBy(
+          before,
+          logicalDelta.x * scaleFactor.x,
+          logicalDelta.y * scaleFactor.y
+        );
+        updateShape(selectedId, () => after);
+        commitShapeUpdate(selectedId, before);
+        return;
+      }
+
+      const currentSelection = currentSelRef.current;
+      if (!currentSelection || spansDisplaysRef.current) return;
+      const nextSelection = {
+        ...currentSelection,
+        x: Math.max(
+          0,
+          Math.min(currentSelection.x + logicalDelta.x, window.innerWidth - currentSelection.w)
+        ),
+        y: Math.max(
+          0,
+          Math.min(currentSelection.y + logicalDelta.y, window.innerHeight - currentSelection.h)
+        ),
+      };
+      currentSelRef.current = nextSelection;
+      setSelection(nextSelection);
+      renderMask(nextSelection, false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeToolType,
+    commitShapeUpdate,
+    handleCancel,
+    handleCopy,
+    handleOcr,
+    handleReselect,
+    handleSave,
+    handleScrollCapture,
+    handleStartRecording,
+    recordingCountdown,
+    cancelRecordingCountdown,
+    feedback?.kind,
+    mode,
+    selectMode,
+    redo,
+    removeShape,
+    renderMask,
+    scaleFactor,
+    setActiveTool,
+    setSelectedShapeId,
+    setSelection,
+    undo,
+    updateShape,
+  ]);
+
+  const selectedAnnotation = activeToolType
+    ? undefined
+    : shapes.find((shape) => shape.id === selectedShapeId);
+  const styleTool = activeToolType ?? selectedAnnotation?.type ?? null;
+  const annotationColor =
+    selectedAnnotation && 'strokeColor' in selectedAnnotation
+      ? selectedAnnotation.strokeColor
+      : selectedAnnotation && 'color' in selectedAnnotation
+        ? selectedAnnotation.color
+        : drawingConfig.strokeColor;
+  const annotationWidth =
+    selectedAnnotation && 'strokeWidth' in selectedAnnotation
+      ? selectedAnnotation.strokeWidth / scaleFactor.x
+      : drawingConfig.strokeWidth;
+  const annotationFontSize =
+    selectedAnnotation && 'fontSize' in selectedAnnotation
+      ? Math.round(selectedAnnotation.fontSize / scaleFactor.y)
+      : drawingConfig.fontSize;
+  const annotationFilled =
+    selectedAnnotation && 'fillColor' in selectedAnnotation
+      ? selectedAnnotation.fillColor !== 'transparent'
+      : drawingConfig.fillColor !== 'transparent';
+
+  const changeAnnotationStyle = (style: Partial<DrawingConfig>) => {
+    const shape = selectedAnnotation;
+    if (!shape) {
+      if (style.strokeColor !== undefined) store.setStrokeColor(style.strokeColor);
+      if (style.strokeWidth !== undefined) store.setStrokeWidth(style.strokeWidth);
+      if (style.fontSize !== undefined) store.setFontSize(style.fontSize);
+      if (style.fillColor !== undefined) store.setFilled(style.fillColor !== 'transparent');
+      return;
+    }
+    const next = { ...shape };
+    if ('strokeColor' in next && style.strokeColor !== undefined)
+      next.strokeColor = style.strokeColor;
+    if ('strokeWidth' in next && style.strokeWidth !== undefined)
+      next.strokeWidth = style.strokeWidth * scaleFactor.x;
+    if ('fillColor' in next) {
+      if (style.fillColor !== undefined) next.fillColor = style.fillColor;
+      else if (style.strokeColor !== undefined && next.fillColor !== 'transparent')
+        next.fillColor = style.strokeColor;
+    }
+    if ('color' in next && style.strokeColor !== undefined) next.color = style.strokeColor;
+    if ('fontSize' in next && style.fontSize !== undefined) {
+      const size = style.fontSize * scaleFactor.y;
+      if (next.type === 'number') next.radius *= size / next.fontSize;
+      next.fontSize = size;
+    }
+    updateShape(shape.id, () => next);
+    commitShapeUpdate(shape.id, shape);
+  };
 
   // ==================== UI 位置计算 ====================
   const getToolbarPosition = (): React.CSSProperties | null => {
     if (!selection || selection.w <= 10 || selection.h <= 10) return null;
     const margin = 8;
-    let top = selection.y + selection.h + margin;
-    if (top + 44 > window.innerHeight) top = selection.y - 44 - margin;
+    const estimatedToolbarWidth = 840;
+    const bottom = Math.min(selection.y + selection.h, window.innerHeight);
+    let top = bottom + margin;
+    if (top + 44 > window.innerHeight) top = Math.max(margin, selection.y - 44 - margin);
     if (top < 0) top = selection.y + margin;
-    return { position: 'absolute', left: selection.x, top };
+    const left = Math.max(
+      margin,
+      Math.min(selection.x, window.innerWidth - Math.min(estimatedToolbarWidth, window.innerWidth))
+    );
+    return { position: 'absolute', left, top, maxWidth: window.innerWidth - left - margin };
   };
 
   const getMagnifierPosition = (): React.CSSProperties | null => {
+    if (!mousePos) return null;
     const { x, y } = mousePos;
     const magW = 136,
       magH = 156,
@@ -1190,14 +2165,50 @@ export default function ScreenshotWindow() {
   };
 
   const toolbarPos = getToolbarPosition();
+  const recordingToolbar =
+    selection &&
+    (() => {
+      const width = Math.min(396, window.innerWidth);
+      const height = window.innerWidth < 320 ? 72 : 36;
+      const bottom = selection.y + selection.h;
+      const top = bottom + 3 + height <= window.innerHeight ? bottom + 3 : selection.y - 3 - height;
+      return {
+        position: 'absolute' as const,
+        width,
+        left: Math.max(0, Math.min(selection.x + selection.w - width, window.innerWidth - width)),
+        top: Math.max(0, top),
+      };
+    })();
+  const scrollToolbar = (() => {
+    if (!selection) return null;
+    const width = Math.min(216, window.innerWidth);
+    const height = 72;
+    const gap = 2;
+    const bottom = selection.y + selection.h;
+    const above = bottom + gap + height > window.innerHeight;
+    const style: React.CSSProperties = {
+      position: 'absolute',
+      width,
+      height,
+      left: Math.max(0, Math.min(selection.x + selection.w - width, window.innerWidth - width)),
+      top: Math.max(0, above ? selection.y - gap - height : bottom + gap),
+    };
+    return { above, style };
+  })();
+  const startingScroll = operation === 'scroll';
   const magPos = getMagnifierPosition();
   const sizeInfoPos = getSizeInfoPosition();
+  const isBusy = operation !== null;
 
   return (
     <div
       ref={containerRef}
-      className="w-screen h-screen overflow-hidden relative select-none"
+      tabIndex={-1}
+      className="w-screen h-screen overflow-hidden relative select-none outline-none"
       style={{ cursor: activeToolType ? toolManager.getCursor() : 'crosshair' }}
+      onPointerLeave={() => {
+        if (!nativePointerTrackingRef.current) schedulePointerSample(null);
+      }}
     >
       {/* Background Canvas */}
       <canvas ref={bgRef} className="absolute top-0 left-0 w-full h-full pointer-events-none" />
@@ -1211,11 +2222,38 @@ export default function ScreenshotWindow() {
         className="absolute top-0 left-0 w-full h-full pointer-events-none"
       />
 
+      {isReady && !selection && !isSelecting && (
+        <div
+          data-no-interaction
+          role="group"
+          aria-label={t('screenshot.captureModeLabel')}
+          style={{ top: 16 + (currentCapture?.top_safe_inset ?? 0) }}
+          className="absolute left-1/2 z-40 flex -translate-x-1/2 gap-1 rounded-xl bg-neutral-900/95 p-1.5 text-sm text-white shadow-lg ring-1 ring-white/15"
+        >
+          {(Object.keys(captureModeLabels) as CaptureMode[])
+            .filter((item) => item !== 'record' || recordingAvailable)
+            .map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={mode === item}
+                disabled={isBusy}
+                onClick={() => selectMode(item)}
+                className={`whitespace-nowrap rounded-lg px-4 py-1.5 font-medium outline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-400 ${mode === item ? 'bg-white text-neutral-950' : 'hover:bg-white/15'}`}
+              >
+                {t(captureModeLabels[item])}
+              </button>
+            ))}
+        </div>
+      )}
+
       {/* 选区尺寸 */}
-      {selection && sizeInfoPos && <SizeInfo selection={selection} style={sizeInfoPos} />}
+      {mode !== 'record' && selection && sizeInfoPos && (
+        <SizeInfo selection={selection} style={sizeInfoPos} />
+      )}
 
       {/* 放大镜 - 仅在选区绘制完成前显示 */}
-      {isReady && !selection && magPos && bgRef.current && (
+      {isReady && !selection && !isSelecting && mousePos && magPos && bgRef.current && (
         <Magnifier
           bgCanvas={bgRef.current}
           mousePos={mousePos}
@@ -1226,22 +2264,115 @@ export default function ScreenshotWindow() {
       )}
 
       {/* 工具栏 */}
-      {selection && selection.w > 10 && selection.h > 10 && toolbarPos && !isDrawing && (
-        <Toolbar
-          activeTool={activeToolType}
-          strokeColor={drawingConfig.strokeColor}
-          strokeWidth={drawingConfig.strokeWidth}
-          canUndo={canUndo()}
-          canRedo={canRedo()}
-          onSelectTool={(type) => setActiveTool(activeToolType === type ? null : type)}
-          onColorChange={store.setStrokeColor}
-          onStrokeWidthChange={store.setStrokeWidth}
-          onUndo={undo}
-          onRedo={redo}
-          onConfirm={handleConfirm}
-          onDownload={handleDownload}
-          onCancel={handleCancel}
-          style={toolbarPos}
+      {selection &&
+        selection.w > 10 &&
+        selection.h > 10 &&
+        toolbarPos &&
+        !isDrawing &&
+        !isSelecting &&
+        (mode === 'record' && recordingToolbar ? (
+          <RecordingSelectionToolbar
+            selection={selection}
+            viewport={screenshotViewport()}
+            style={recordingToolbar}
+            busy={isBusy || recordingCountdown}
+            spansDisplays={spansDisplays}
+            canStart={selection.w * scaleFactor.x >= 32 && selection.h * scaleFactor.y >= 32}
+            onResize={resizeRecordingSelection}
+            onStart={handleStartRecording}
+            onCancel={handleCancel}
+          />
+        ) : mode === 'scroll' ? (
+          <div
+            data-no-interaction
+            style={scrollToolbar?.style}
+            className={`z-40 flex items-end gap-1 whitespace-nowrap rounded-xl text-sm text-white ${scrollToolbar?.above ? 'flex-col-reverse' : 'flex-col'}`}
+          >
+            <div className="flex h-8 shrink-0 items-center justify-end gap-1 rounded-xl bg-neutral-900/95 px-1 shadow-lg">
+              {spansDisplays ? (
+                <span role="status" className="px-2">
+                  {t('screenshot.scrollSingleDisplay')}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-scroll-action
+                  disabled={isBusy || selection.w < 40 || selection.h < 80}
+                  className="h-[26px] min-w-[104px] rounded-lg bg-white px-2 font-medium text-neutral-950 focus-visible:outline-2 focus-visible:outline-blue-400"
+                  onClick={() => handleScrollCapture()}
+                >
+                  {t(startingScroll ? 'screenshot.stopScrolling' : 'screenshot.startScrolling')}
+                </button>
+              )}
+              <button
+                type="button"
+                data-scroll-action
+                disabled={isBusy}
+                aria-label={t('screenshot.scrollCancel')}
+                title={t('screenshot.scrollCancel')}
+                className="grid h-[26px] w-7 place-items-center rounded-lg hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-blue-400"
+                onClick={handleCancel}
+              >
+                <X aria-hidden="true" size={16} />
+              </button>
+              {!spansDisplays && (
+                <button
+                  type="button"
+                  data-scroll-action
+                  disabled
+                  aria-label={t('screenshot.scrollConfirm')}
+                  title={t('screenshot.scrollConfirm')}
+                  className="grid h-[26px] w-7 place-items-center rounded-lg opacity-50"
+                >
+                  <Check aria-hidden="true" size={16} />
+                </button>
+              )}
+            </div>
+            {startingScroll && (
+              <span role="status" className="rounded bg-neutral-900/95 px-2 py-0.5 text-xs">
+                {t('screenshot.scrollPointerHint')}
+              </span>
+            )}
+          </div>
+        ) : (
+          <Toolbar
+            activeTool={activeToolType}
+            styleTool={styleTool}
+            strokeColor={annotationColor}
+            strokeWidth={annotationWidth}
+            fontSize={annotationFontSize}
+            filled={annotationFilled}
+            canUndo={canUndo()}
+            canRedo={canRedo()}
+            busy={isBusy}
+            onBeforeAction={commitTextDraft}
+            onSelectTool={(type) => {
+              if (type) setSelectedShapeId(null);
+              setActiveTool(type);
+            }}
+            onColorChange={(strokeColor) => changeAnnotationStyle({ strokeColor })}
+            onStrokeWidthChange={(strokeWidth) => changeAnnotationStyle({ strokeWidth })}
+            onFontSizeChange={(fontSize) => changeAnnotationStyle({ fontSize })}
+            onFillChange={(filled) =>
+              changeAnnotationStyle({ fillColor: filled ? annotationColor : 'transparent' })
+            }
+            onUndo={undo}
+            onRedo={redo}
+            onReselect={handleReselect}
+            onCopy={handleCopy}
+            onSave={handleSave}
+            onOcr={handleOcr}
+            onConfirm={handleConfirm}
+            onCancel={handleCancel}
+            style={toolbarPos}
+          />
+        ))}
+
+      {recordingCountdown && selection && (
+        <RecordingCountdown
+          selection={selection}
+          onCancel={cancelRecordingCountdown}
+          onComplete={startRecordingAfterCountdown}
         />
       )}
 
@@ -1251,24 +2382,64 @@ export default function ScreenshotWindow() {
           pos={textInput.pos}
           config={textInput.config}
           scaleFactor={scaleFactor}
+          selection={selection}
+          initialValue={textInput.original?.text}
+          editorRef={textEditorRef}
           onComplete={completeTextInput}
           onCancel={() => setTextInput(null)}
         />
       )}
 
-      {/* Loading */}
-      {!isReady && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+      {feedback && !(startingScroll && feedback.kind === 'progress') && (
+        <div
+          className={`absolute bottom-6 left-1/2 z-[70] max-w-[min(560px,calc(100vw-32px))] -translate-x-1/2 rounded-lg px-4 py-2 text-sm text-white shadow-2xl ${
+            feedback.kind === 'error' ? 'bg-red-600/95' : 'bg-black/85'
+          }`}
+          data-no-interaction
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+        >
+          {feedback.message}
+          {feedback.kind === 'partial' && (
+            <button
+              type="button"
+              data-scroll-action
+              className="mt-1 block rounded px-2 py-1 underline underline-offset-2 hover:bg-white/15 focus-visible:outline-2"
+              onClick={() => {
+                void runOperation('copy', t('screenshot.copying'), async () => {
+                  await copyImagePath(feedback.path);
+                  await invoke('close_capture');
+                });
+              }}
+            >
+              {t('screenshot.copyScrollPartial')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {isReady && !selection && hoveredWindow && (
+        <div
+          className="absolute left-3 top-3 z-30 max-w-[min(520px,calc(100vw-24px))] rounded-lg bg-black/70 px-3 py-2 text-xs text-white shadow-lg"
+          data-no-interaction
+        >
+          <div className="truncate font-medium">
+            {hoveredWindow.app_name}
+            {hoveredWindow.title ? ` · ${hoveredWindow.title}` : ''}
+          </div>
+          <div className="mt-0.5 text-white/75">{t('screenshot.windowSnapHint')}</div>
         </div>
       )}
 
       {/* 快捷键提示 */}
       {isReady && (
         <div className="absolute top-3 right-3 flex gap-2 pointer-events-none z-30">
-          <span className="px-2 py-1 bg-black/60 text-white text-xs rounded">ESC 取消</span>
+          <span className="px-2 py-1 bg-black/60 text-white text-xs rounded">
+            {t('screenshot.shortcutCancel')}
+          </span>
           {selection && (
-            <span className="px-2 py-1 bg-black/60 text-white text-xs rounded">Enter 确认</span>
+            <span className="px-2 py-1 bg-black/60 text-white text-xs rounded">
+              {t('screenshot.shortcutConfirm')}
+            </span>
           )}
         </div>
       )}

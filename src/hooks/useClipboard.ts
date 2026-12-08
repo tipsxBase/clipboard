@@ -3,7 +3,6 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useTranslation } from 'react-i18next';
-import { confirm } from '@/hooks/useConfirm';
 import { useToast } from '@/hooks/useToast';
 import type { ClipboardItem, Collection, CollectionView } from '@/types';
 
@@ -21,7 +20,8 @@ type ActiveFilter =
 
 const PAGE_SIZE = 50;
 
-export function useClipboard() {
+export function useClipboard(surface: 'workspace' | 'popup' = 'workspace') {
+  const isPopup = surface === 'popup';
   const { t } = useTranslation();
   const { showToast } = useToast();
   const [history, setHistory] = useState<ClipboardItem[]>([]);
@@ -45,6 +45,7 @@ export function useClipboard() {
   const [isLoading, setIsLoading] = useState(false);
   const currentPageRef = useRef(1);
   const isLoadingRef = useRef(false);
+  const historyRequestId = useRef(0);
   const didMountFiltersRef = useRef(false);
 
   const filteredHistory = useMemo(() => history, [history]);
@@ -59,11 +60,22 @@ export function useClipboard() {
     (view: CollectionView, collectionId: number | null = null) => {
       setCurrentCollectionView(view);
       setActiveCollectionId(view === 'collection_detail' ? collectionId : null);
+      if (currentCollectionView === 'history' && view !== 'history') {
+        setActiveFilter((filter) => (filter === 'snippet' ? 'all' : filter));
+      }
     },
-    []
+    [currentCollectionView]
   );
 
-  const openHistoryView = useCallback(() => setCollectionView('history'), [setCollectionView]);
+  const openHistoryView = useCallback(() => {
+    setCollectionView('history');
+    setActiveFilter((filter) => (filter === 'snippet' ? 'all' : filter));
+  }, [setCollectionView]);
+
+  const openSnippetsView = useCallback(() => {
+    setCollectionView('history');
+    setActiveFilter('snippet');
+  }, [setCollectionView]);
 
   const openAllCollectionsView = useCallback(
     () => setCollectionView('all_collections'),
@@ -97,11 +109,9 @@ export function useClipboard() {
 
   const loadHistory = useCallback(
     async (reset = false, options?: { preserveExisting?: boolean; page?: number }) => {
-      console.log('[loadHistory] Called with reset:', reset, 'options:', options);
-      if (isLoadingRef.current) {
-        console.log('[loadHistory] Already loading, skipping');
-        return;
-      }
+      if (!reset && isLoadingRef.current) return;
+      // A new first-page query or invalidation must supersede any older response.
+      const requestId = ++historyRequestId.current;
       isLoadingRef.current = true;
       setIsLoading(true);
 
@@ -132,8 +142,15 @@ export function useClipboard() {
           sortMode,
         });
 
+        if (requestId !== historyRequestId.current) return;
+        if (!reset) {
+          currentPageRef.current = nextPage;
+          setCurrentPage(nextPage);
+        }
         setHasMore(newItems.length >= PAGE_SIZE);
         setHistory((current) => (reset ? newItems : [...current, ...newItems]));
+        setSelectedIndex((index) => (index >= newItems.length && reset ? 0 : index));
+        if (isPopup) return;
 
         const nextTotalCount = await invoke<number>('get_history_count', {
           query: searchQuery || null,
@@ -146,19 +163,22 @@ export function useClipboard() {
           timeRange,
         });
 
+        if (requestId !== historyRequestId.current) return;
         setTotalCount(nextTotalCount);
-        setSelectedIndex((index) => (index >= newItems.length && reset ? 0 : index));
       } catch (error) {
         console.error('Failed to load history:', error);
       } finally {
-        isLoadingRef.current = false;
-        setIsLoading(false);
+        if (requestId === historyRequestId.current) {
+          isLoadingRef.current = false;
+          setIsLoading(false);
+        }
       }
     },
     [
       activeCollectionId,
       activeFilter,
       collectionScope,
+      isPopup,
       searchCaseSensitive,
       searchQuery,
       searchRegex,
@@ -168,72 +188,24 @@ export function useClipboard() {
     ]
   );
 
+  const loadCurrentHistory = useRef(loadHistory);
+  useEffect(() => {
+    loadCurrentHistory.current = loadHistory;
+  }, [loadHistory]);
+
   useEffect(() => {
     if (!didMountFiltersRef.current) {
       didMountFiltersRef.current = true;
       return;
     }
 
-    // Reset and reload when filters change
-    currentPageRef.current = 1;
-    setCurrentPage(1);
-    setHistory([]);
-    setHasMore(true);
-    isLoadingRef.current = true;
-    setIsLoading(true);
-
-    invoke<ClipboardItem[]>('get_history', {
-      page: 1,
-      pageSize: PAGE_SIZE,
-      query: searchQuery || null,
-      searchRegex,
-      searchCaseSensitive,
-      collectionScope,
-      collectionId: activeCollectionId,
-      activeFilter: activeFilter === 'all' ? null : activeFilter,
-      sourceApp,
-      timeRange,
-      sortMode,
-    })
-      .then((newItems) => {
-        setHasMore(newItems.length >= PAGE_SIZE);
-        setHistory(newItems);
-        return invoke<number>('get_history_count', {
-          query: searchQuery || null,
-          searchRegex,
-          searchCaseSensitive,
-          collectionScope,
-          collectionId: activeCollectionId,
-          activeFilter: activeFilter === 'all' ? null : activeFilter,
-          sourceApp,
-          timeRange,
-        });
-      })
-      .then((count) => {
-        setTotalCount(count);
-        setSelectedIndex(0);
-      })
-      .catch((error) => {
-        console.error('Failed to load history:', error);
-      })
-      .finally(() => {
-        isLoadingRef.current = false;
-        setIsLoading(false);
-      });
-  }, [
-    activeCollectionId,
-    activeFilter,
-    collectionScope,
-    currentCollectionView,
-    searchCaseSensitive,
-    searchQuery,
-    searchRegex,
-    sortMode,
-    sourceApp,
-    timeRange,
-  ]);
+    setSelectedIndex(0);
+    void loadHistory(true);
+  }, [loadHistory]);
 
   useEffect(() => {
+    // get_history already returns the full record; the quick panel previews this snapshot.
+    if (isPopup) return;
     let disposed = false;
 
     async function loadPreviewContent(item: ClipboardItem) {
@@ -267,14 +239,11 @@ export function useClipboard() {
     return () => {
       disposed = true;
     };
-  }, [previewItem]);
+  }, [isPopup, previewItem]);
 
   const loadMore = useCallback(async () => {
     if (!hasMore || isLoadingRef.current) return;
-    const nextPage = currentPageRef.current + 1;
-    currentPageRef.current = nextPage;
-    setCurrentPage(nextPage);
-    await loadHistory(false, { page: nextPage });
+    await loadHistory(false, { page: currentPageRef.current + 1 });
   }, [hasMore, loadHistory]);
 
   const toggleSelection = useCallback((item: ClipboardItem) => {
@@ -291,8 +260,9 @@ export function useClipboard() {
       try {
         setPreviewItem(null);
 
-        if (hideWindow) {
-          await getCurrentWindow().hide();
+        const window = hideWindow ? getCurrentWindow() : null;
+        if (window && window.label !== 'popup') {
+          await window.hide();
         }
 
         let content = item.content;
@@ -310,6 +280,9 @@ export function useClipboard() {
           id: item.id,
           htmlContent: item.html_content,
         });
+        if (window?.label === 'popup') {
+          await invoke('dismiss_clipboard_popup');
+        }
         // Note: clipboard-update event will trigger loadHistory automatically
         // so we don't need to call it manually here
         showToast(t('toast.copied'));
@@ -344,30 +317,24 @@ export function useClipboard() {
   }, [clearSelection, history, pasteItem, selectedIds, showToast, t]);
 
   const deleteItem = useCallback(
-    async (index: number) => {
-      const confirmed = await confirm({
-        title: t('deleteDialog.title'),
-        description: t('deleteDialog.description'),
-        actionText: t('deleteDialog.actionText'),
-        variant: 'destructive',
-      });
-      if (!confirmed) return;
-
-      const item = filteredHistory[index];
-      if (!item?.id) return;
-
+    async (id: number) => {
       try {
-        await invoke('delete_item', { id: item.id });
-        // Remove from local state - no need to reload full history
-        setHistory((items) => items.filter((i) => i.id !== item.id));
-        setTotalCount((count) => count - 1);
-        await loadCollections(); // Update collection counts
-        showToast(t('toast.deleted'));
+        await invoke('delete_item', { id });
       } catch (error) {
         console.error('Failed to delete item:', error);
+        return false;
       }
+
+      setHistory((items) => items.filter((item) => item.id !== id));
+      setSelectedIds((ids) => ids.filter((selectedId) => selectedId !== id));
+      setPreviewItem((item) => (item?.id === id ? null : item));
+      setTotalCount((count) => Math.max(0, count - 1));
+      // Deletion shifts database page boundaries. Refresh before loading another page.
+      await Promise.all([loadCollections(), loadHistory(true, { preserveExisting: true })]);
+      showToast(t('toast.deleted'));
+      return true;
     },
-    [filteredHistory, loadCollections, showToast, t]
+    [loadCollections, loadHistory, showToast, t]
   );
 
   const updateItemContent = useCallback(
@@ -384,25 +351,17 @@ export function useClipboard() {
         showToast(t('collections.itemUpdated'));
       } catch (error) {
         console.error('Failed to update item content:', error);
-        showToast(t('collections.updateFailed'));
+        throw error;
       }
     },
     [loadHistory, showToast, t]
   );
 
-  const addItem = useCallback(
-    async (content: string) => {
-      try {
-        await invoke('set_clipboard_item', {
-          content,
-          kind: 'text',
-          id: null,
-        });
-        await loadHistory(true);
-        showToast(t('toast.copied'));
-      } catch (error) {
-        console.error('Failed to add item:', error);
-      }
+  const addSnippet = useCallback(
+    async (content: string, note?: string) => {
+      await invoke('create_clipboard_snippet', { content, note });
+      await loadHistory(true);
+      showToast(t('toast.snippetAdded'));
     },
     [loadHistory, showToast, t]
   );
@@ -435,6 +394,12 @@ export function useClipboard() {
 
       try {
         const newState = await invoke<boolean>('toggle_pin', { id: item.id });
+        if (isPopup) {
+          // A new order changes page boundaries. Discard the old offsets.
+          await loadCurrentHistory.current(true);
+          showToast(newState ? t('toast.pinned') : t('toast.unpinned'));
+          return;
+        }
         // Update local state and reorder - pinned items should be at top
         setHistory((items) => {
           const updatedItems = items.map((historyItem) =>
@@ -452,35 +417,40 @@ export function useClipboard() {
         console.error('Failed to toggle pin:', error);
       }
     },
-    [filteredHistory, showToast, t]
+    [filteredHistory, isPopup, showToast, t]
   );
 
   const toggleSnippet = useCallback(
     async (id: number) => {
       try {
         const newState = await invoke<boolean>('toggle_snippet', { id });
-        // Update local state only - no need to reload full history
-        setHistory((items) =>
-          items.map((item) => (item.id === id ? { ...item, is_snippet: newState } : item))
-        );
+        if (activeFilter === 'snippet' && !newState) {
+          await loadHistory(true);
+        } else {
+          setHistory((items) =>
+            items.map((item) => (item.id === id ? { ...item, is_snippet: newState } : item))
+          );
+        }
         showToast(newState ? t('toast.snippetAdded') : t('toast.snippetRemoved'));
       } catch (error) {
         console.error('Failed to toggle snippet:', error);
       }
     },
-    [showToast, t]
+    [activeFilter, loadHistory, showToast, t]
   );
 
   const clearHistory = useCallback(async () => {
     try {
       await invoke('clear_history');
       await loadCollections();
-      await loadHistory(true);
+      await loadCurrentHistory.current(true);
       showToast(t('toast.historyCleared'));
+      return true;
     } catch (error) {
       console.error('Failed to clear history:', error);
+      return false;
     }
-  }, [loadCollections, loadHistory, showToast, t]);
+  }, [loadCollections, showToast, t]);
 
   const createCollection = useCallback(
     async (name: string) => {
@@ -508,9 +478,13 @@ export function useClipboard() {
         await loadCollections();
         await loadHistory(true);
         showToast(t('collections.deleted'));
+        return true;
+        return true;
       } catch (error) {
         console.error('Failed to delete collection:', error);
         showToast(t('collections.deleteFailed'));
+        return false;
+        return false;
       }
     },
     [
@@ -530,9 +504,13 @@ export function useClipboard() {
         await invoke('update_collection', { id, name, icon, color });
         await loadCollections();
         showToast(t('collections.updated'));
+        return true;
+        return true;
       } catch (error) {
         console.error('Failed to update collection:', error);
         showToast(t('collections.updateFailed'));
+        return false;
+        return false;
       }
     },
     [loadCollections, showToast, t]
@@ -559,11 +537,12 @@ export function useClipboard() {
   );
 
   const ocrImage = useCallback(
-    async (item: ClipboardItem) => {
+    async (item: ClipboardItem, canApply: () => boolean = () => true) => {
       if (item.kind !== 'image') return;
 
       try {
         const text = await invoke<string>('ocr_image', { imagePath: item.content });
+        if (!canApply()) return;
         if (text) {
           await invoke('set_clipboard_item', {
             content: text,
@@ -572,6 +551,7 @@ export function useClipboard() {
             htmlContent: null,
             screenshotId: item.id ?? null,
           });
+          if (!canApply()) return;
           // clipboard-update event will trigger loadHistory automatically
           showToast(t('toast.ocrSuccess'));
           setPreviewItem({
@@ -587,7 +567,7 @@ export function useClipboard() {
         }
       } catch (error) {
         console.error('OCR failed:', error);
-        showToast(t('toast.ocrFailed'));
+        if (canApply()) showToast(t('toast.ocrFailed'));
       }
     },
     [showToast, t]
@@ -602,75 +582,56 @@ export function useClipboard() {
 
   const scrollToSelected = useCallback(() => {
     requestAnimationFrame(() => {
-      document.querySelector('.selected-item')?.scrollIntoView({ block: 'nearest' });
+      document.querySelector('.selected-item')?.scrollIntoView?.({ block: 'nearest' });
     });
   }, []);
 
-  const setupClipboardListeners = useCallback(async () => {
-    const unlisten: UnlistenFn = await listen(
-      'clipboard-update',
-      (event: { payload: ClipboardItem | null }) => {
-        console.log('[clipboard-update] payload:', event.payload);
-        const newItem = event.payload;
-        if (newItem) {
-          // Insert new item or move existing item to correct position
-          setHistory((current) => {
-            console.log(
-              '[clipboard-update] current history ids:',
-              current.map((i) => i.id)
-            );
-            const existingIndex = current.findIndex((item) => item.id === newItem.id);
-            console.log(
-              '[clipboard-update] existingIndex:',
-              existingIndex,
-              'newItem.id:',
-              newItem.id,
-              'is_pinned:',
-              newItem.is_pinned
-            );
+  const setupClipboardListeners = useCallback(
+    async (refreshUpdates = false, onHistoryCleared?: () => void) => {
+      const unlistenCleared = await listen('clipboard-history-cleared', () => {
+        onHistoryCleared?.();
+        setPreviewItem(null);
+        setSelectedIds([]);
+        setSelectedIndex(0);
+        setTotalCount(0);
+        void loadCollections();
+        void loadCurrentHistory.current(true);
+      });
 
-            if (existingIndex >= 0) {
-              // Item exists - remove from current position
-              const filtered = current.filter((item) => item.id !== newItem.id);
+      try {
+        const unlisten: UnlistenFn = await listen<ClipboardItem | null>(
+          'clipboard-update',
+          ({ payload: item }) => {
+            void loadCollections();
+            if (refreshUpdates || !item) {
+              void loadCurrentHistory.current(true, { preserveExisting: true });
+              return;
+            }
 
-              // Insert at correct position based on pinned status
-              if (newItem.is_pinned) {
-                // Pinned items go to the very top
-                console.log('[clipboard-update] moving pinned item to top');
-                return [newItem, ...filtered];
-              } else {
-                // Non-pinned items go after all pinned items
-                const pinnedItems = filtered.filter((item) => item.is_pinned);
-                const nonPinnedItems = filtered.filter((item) => !item.is_pinned);
-                console.log('[clipboard-update] moving non-pinned item after pinned items');
-                return [...pinnedItems, newItem, ...nonPinnedItems];
-              }
-            }
-            // New item - insert at correct position
-            if (newItem.is_pinned) {
-              console.log('[clipboard-update] inserting new pinned item at top');
-              return [newItem, ...current];
-            } else {
-              const pinnedItems = current.filter((item) => item.is_pinned);
-              const nonPinnedItems = current.filter((item) => !item.is_pinned);
-              console.log('[clipboard-update] inserting new non-pinned item after pinned items');
-              return [...pinnedItems, newItem, ...nonPinnedItems];
-            }
-          });
-          // Update total count
-          setTotalCount((count) => count + 1);
-          loadCollections();
-        } else {
-          // Fallback: no item data, do full reload
-          console.log('[clipboard-update] no payload, doing full reload');
-          loadCollections();
-          loadHistory(true);
-        }
+            setHistory((current) => {
+              const others = current.filter(({ id }) => id !== item.id);
+              if (item.is_pinned) return [item, ...others];
+              return [
+                ...others.filter(({ is_pinned }) => is_pinned),
+                item,
+                ...others.filter(({ is_pinned }) => !is_pinned),
+              ];
+            });
+            setTotalCount((count) => count + 1);
+          }
+        );
+
+        return () => {
+          unlisten();
+          unlistenCleared();
+        };
+      } catch (error) {
+        unlistenCleared();
+        throw error;
       }
-    );
-
-    return unlisten;
-  }, [loadCollections, loadHistory]);
+    },
+    [loadCollections]
+  );
 
   return {
     history,
@@ -706,6 +667,7 @@ export function useClipboard() {
     collectionScope,
     setCollectionView,
     openHistoryView,
+    openSnippetsView,
     openAllCollectionsView,
     openCollectionView,
     loadHistory,
@@ -713,7 +675,7 @@ export function useClipboard() {
     pasteItem,
     deleteItem,
     updateItemContent,
-    addItem,
+    addSnippet,
     toggleSensitive,
     togglePin,
     toggleSnippet,

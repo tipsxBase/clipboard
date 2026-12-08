@@ -1,5 +1,5 @@
 [package]
-name = "clipboard"
+name = "clipo"
 version = "0.5.8"
 description = "A Tauri App"
 authors = ["you"]
@@ -12,7 +12,7 @@ license = "MIT"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "clipboard_lib"
+name = "clipo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -55,13 +55,14 @@ tiny_http = "0.12"
 [dev-dependencies]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.16", default-features = false }
 objc2-app-kit = "0.3.2"
 objc2 = "0.6.3"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 block2 = "0.6.2"
 core-foundation = "0.10.1"
-core-graphics = "0.25.0"
+core-graphics = { version = "0.25.0", features = ["highsierra"] }
 libc = "0.2"
 objc = "0.2"
 cocoa = "0.26"
@@ -70,6 +71,7 @@ cocoa = "0.26"
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.16", default-features = false }
 windows = { version = "0.52", features = [
     "Media_Ocr",
     "Graphics_Imaging",
@@ -79,5 +81,18 @@ windows = { version = "0.52", features = [
     "Foundation_Collections",
     "Globalization",
     "Security",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
 ] }
 block = "0.1"

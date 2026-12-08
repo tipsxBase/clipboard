@@ -35,7 +35,7 @@ export interface PixelColor {
 // 工具类型
 // ============================================================
 
-export type ToolType = 'rect' | 'ellipse' | 'arrow' | 'pen' | 'text' | 'blur' | 'mosaic';
+export type ToolType = 'rect' | 'ellipse' | 'arrow' | 'pen' | 'text' | 'number' | 'blur' | 'mosaic';
 
 export interface DrawingConfig {
   strokeColor: string;
@@ -103,6 +103,22 @@ export interface TextShape extends BaseShape {
   color: string;
 }
 
+export interface TextDraft {
+  pos: Point;
+  config: DrawingConfig;
+  original?: TextShape;
+}
+
+export interface NumberShape extends BaseShape {
+  type: 'number';
+  x: number;
+  y: number;
+  value: number;
+  radius: number;
+  fontSize: number;
+  color: string;
+}
+
 export interface BlurShape extends BaseShape {
   type: 'blur';
   x: number;
@@ -130,6 +146,7 @@ export type Shape =
   | ArrowShape
   | PenShape
   | TextShape
+  | NumberShape
   | BlurShape
   | MosaicShape;
 
@@ -140,6 +157,8 @@ export type Shape =
 export interface ToolState {
   drawingConfig: DrawingConfig;
   selection: SelectionRect | null;
+  constrain?: boolean;
+  nextNumber?: number;
 }
 
 // ============================================================

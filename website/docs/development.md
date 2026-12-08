@@ -1,5 +1,5 @@
 ---
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # Development Guide
@@ -11,18 +11,16 @@ If you are a developer and want to contribute code to this project or build it y
 This project is built with a modern tech stack, balancing performance and development experience:
 
 - **Core Framework**: [Tauri v2](https://v2.tauri.app/) (Rust + Webview)
-- **Frontend Framework**: [Vue 3](https://vuejs.org/) + TypeScript
+- **Frontend Framework**: [React 19](https://react.dev/) + TypeScript
 - **Styling**: [Tailwind CSS v4](https://tailwindcss.com/)
-- **UI Components**: [Radix Vue](https://www.radix-vue.com/) + [Lucide Icons](https://lucide.dev/)
+- **UI Components**: [Radix UI](https://www.radix-ui.com/) + [Lucide Icons](https://lucide.dev/)
 - **Database**: SQLite (via `rusqlite` driver)
 
-## Recent Features & Improvements
+## Runtime and verification
 
-- **Async OCR Refactor**: Windows and macOS OCR logic is now fully async, preventing deadlocks and database lock issues.
-- **Robust History Management**: History deletion now includes confirmation dialogs and protects pinned/collected items unless configured otherwise.
-- **Advanced Item Editing**: You can add or edit text/code/url/email/phone clipboard items directly in the app (images not supported yet).
-- **Database Reliability**: All database operations are now async, ensuring the database is never locked during heavy OCR or history operations.
-- **Frontend/Backend Sync**: Tray menu and frontend state are always synchronized for a seamless experience.
+- Clipo bundles OpenCode using the platform-specific executable prepared by the Rust build. Conversations use OpenCode's native API and a private local session database. Clipo registers its own tools and runs its two local skills in the Clipo session.
+- The knowledge editor supports both the rich layout and Monaco source mode. They share Markdown persistence.
+- Run `pnpm build`, `pnpm exec vitest run --dir src`, and `cargo test --manifest-path src-tauri/Cargo.toml` from the repository root. Use `pnpm tauri dev` for native behaviors such as screenshot capture, window focus, and clipboard permissions. See the [desktop capture checks](./screenshot.md#implementation-and-verification).
 
 ## Prerequisites
 
@@ -72,7 +70,7 @@ The build artifacts will be located in the `src-tauri/target/release/bundle/` di
 
 ```
 .
-├── src/                 # Frontend Vue source code
+├── src/                 # Frontend React source code
 │   ├── components/      # UI Components
 │   ├── composables/     # Composables (Hooks)
 │   ├── lib/             # Utility functions

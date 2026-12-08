@@ -1,37 +1,16 @@
+import { annotationFont, TEXT_LINE_HEIGHT } from '../annotationGeometry';
 import type { Point, Shape, TextShape, ToolState } from '../types';
 import { type BaseTool, genShapeId } from './BaseTool';
 
-/**
- * 文字工具
- * 不通过 onMouseUp 返回 Shape（需要等用户输入文字）
- * 点击后触发 onTextInput 回调，由外部提供 TextInput UI
- */
 export class TextTool implements BaseTool {
   readonly type = 'text' as const;
-  private pendingPos: Point | null = null;
-  private onTextInput: ((pos: Point, config: ToolState['drawingConfig']) => void) | null = null;
 
   onActivate(): void {}
-  onDeactivate(): void {
-    this.pendingPos = null;
-  }
+  onDeactivate(): void {}
+  onMouseDown(): void {}
+  onMouseMove(): void {}
 
-  /** 设置文字输入回调 */
-  setTextInputCallback(cb: (pos: Point, config: ToolState['drawingConfig']) => void): void {
-    this.onTextInput = cb;
-  }
-
-  onMouseDown(pos: Point, state: ToolState): void {
-    this.pendingPos = { ...pos };
-    if (this.onTextInput) {
-      this.onTextInput(pos, state.drawingConfig);
-    }
-  }
-
-  onMouseMove(_pos: Point, _state: ToolState): void {}
-
-  onMouseUp(_pos: Point, _state: ToolState): Shape | null {
-    // 文字工具不在 mouseUp 返回 shape，由 completeText 创建
+  onMouseUp(): Shape | null {
     return null;
   }
 
@@ -57,13 +36,14 @@ export class TextTool implements BaseTool {
   renderShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
     const s = shape as TextShape;
     ctx.save();
-    ctx.font = `${s.fontSize}px ${s.fontFamily}`;
+    ctx.font = annotationFont(s);
     ctx.fillStyle = s.color;
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     // 支持多行文本
     const lines = s.text.split('\n');
     lines.forEach((line, i) => {
-      ctx.fillText(line, s.x, s.y + i * (s.fontSize * 1.2));
+      ctx.fillText(line, s.x, s.y + i * (s.fontSize * TEXT_LINE_HEIGHT));
     });
     ctx.restore();
   }
@@ -74,9 +54,5 @@ export class TextTool implements BaseTool {
 
   getTempShape(): Shape | null {
     return null;
-  }
-
-  getPendingPos(): Point | null {
-    return this.pendingPos;
   }
 }

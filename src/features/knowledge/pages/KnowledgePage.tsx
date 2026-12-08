@@ -1,187 +1,180 @@
-import { useEffect, useCallback, useState, forwardRef, useImperativeHandle } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { invoke } from '@tauri-apps/api/core';
-import { KnowledgeSidebar } from '../components/KnowledgeSidebar';
-import { KnowledgeItemList } from '../components/KnowledgeItemList';
+import { useBlocker, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import type { WorkspaceOutletContext } from '@/components/root-layout/workspaceContext';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { KnowledgeDetailPanel } from '../components/KnowledgeDetailPanel';
 import { KnowledgeResizeHandle } from '../components/KnowledgeResizeHandle';
-import { AiChatPanel } from '../components/AiChatPanel';
+import { KnowledgeSidebar } from '../components/KnowledgeSidebar';
+import { KnowledgeGroupPicker } from '../components/KnowledgeGroupPicker';
 import { useKnowledge } from '../hooks/useKnowledge';
+import { useKnowledgeDatabaseSearch } from '../hooks/useKnowledgeDatabaseSearch';
 import { useToast } from '@/hooks/useToast';
-import type { KnowledgeBacklink, KnowledgeItem, KnowledgeSearchResult } from '@/types';
+import { cn } from '@/lib/utils';
+import { useClipboardToKnowledgeStore } from '@/stores/clipboardToKnowledgeStore';
+import type { KnowledgeBacklink } from '@/types';
+import { parseSourceId } from '@/features/chat/chatSources';
+import { useChatSources } from '@/features/chat/useChatSources';
 
-const LEFT_PANEL_STORAGE_KEY = 'kb-left-panel-width';
-const LEFT_MIN = 240;
-const LEFT_MAX = 420;
-const AI_PANEL_STORAGE_KEY = 'kb-ai-panel-width';
-const AI_MIN = 260;
-const AI_MAX = 480;
+const EMPTY_GROUPS: ReadonlySet<number> = new Set();
 
-export interface KnowledgePageHandle {
-  createNewKnowledge: () => Promise<void>;
-  createNewGroup: (name: string) => Promise<void>;
-}
-
-export const KnowledgePage = forwardRef<
-  KnowledgePageHandle,
-  {
-    pendingContent?: string | null;
-    onPendingContentConsumed?: () => void;
-    aiPanelOpen?: boolean;
-    onToggleAiPanel?: () => void;
-  }
->(function KnowledgePage(
-  { pendingContent, onPendingContentConsumed, aiPanelOpen = false, onToggleAiPanel },
-  ref
-) {
+export function KnowledgePage() {
+  const shell = useOutletContext<WorkspaceOutletContext>();
+  const sidebarCollapsed = shell?.sidebarCollapsed ?? false;
   const { t } = useTranslation();
   const { showToast } = useToast();
   const kb = useKnowledge();
-  const [backlinks, setBacklinks] = useState<KnowledgeBacklink[]>([]);
-  const [searchResults, setSearchResults] = useState<KnowledgeSearchResult[] | null>(null);
-
-  // Left panel width — persisted to localStorage
-  const [leftWidth, setLeftWidth] = useState(() => {
-    const stored = Number(localStorage.getItem(LEFT_PANEL_STORAGE_KEY));
-    return isFinite(stored) && stored > 0 ? Math.max(LEFT_MIN, Math.min(LEFT_MAX, stored)) : 280;
-  });
-
-  const handleResize = useCallback((delta: number) => {
-    setLeftWidth((prev) => {
-      const next = Math.max(LEFT_MIN, Math.min(LEFT_MAX, prev + delta));
-      localStorage.setItem(LEFT_PANEL_STORAGE_KEY, String(next));
-      return next;
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const sourceId = parseSourceId(params.get('source'));
+  const { openItem } = kb;
+  useEffect(() => {
+    if (sourceId === null) return;
+    let active = true;
+    void openItem(sourceId, true).catch(() => {
+      if (active) showToast(t('chat.sourceUnavailable'));
     });
-  }, []);
-
-  // AI chat panel
-  const [aiPanelWidth, setAiPanelWidth] = useState(() => {
-    const stored = Number(localStorage.getItem(AI_PANEL_STORAGE_KEY));
-    return isFinite(stored) && stored > 0 ? Math.max(AI_MIN, Math.min(AI_MAX, stored)) : 320;
-  });
-
-  const handleAiResize = useCallback((delta: number) => {
-    setAiPanelWidth((prev) => {
-      const next = Math.max(AI_MIN, Math.min(AI_MAX, prev - delta));
-      localStorage.setItem(AI_PANEL_STORAGE_KEY, String(next));
-      return next;
-    });
-  }, []);
-
-  // Load data on mount
-  useEffect(() => {
-    kb.loadGroups();
-    kb.loadItems();
-  }, []);
-
-  // Reload items when filter or search changes
-  useEffect(() => {
-    kb.loadItems();
-  }, [kb.groupFilter, kb.searchQuery]);
-
-  // FTS5 full-text search when query is non-empty
-  useEffect(() => {
-    if (!kb.searchQuery.trim()) {
-      setSearchResults(null);
-      return;
-    }
-    const groupId =
-      typeof kb.groupFilter === 'object'
-        ? (kb.groupFilter as { groupId: number }).groupId
-        : undefined;
-    kb.searchKnowledge(kb.searchQuery, groupId).then(setSearchResults);
-  }, [kb.searchQuery, kb.groupFilter]);
-
-  // Load backlinks when selected item changes
-  useEffect(() => {
-    if (!kb.selectedItem) {
-      setBacklinks([]);
-      return;
-    }
-    kb.getBacklinks(kb.selectedItem.id).then(setBacklinks);
-  }, [kb.selectedItem?.id]);
-
-  // Handle clipboard → knowledge: create item from pending content
-  useEffect(() => {
-    if (!pendingContent) return;
-    const createFromClipboard = async () => {
-      try {
-        const title =
-          pendingContent.substring(0, 50).replace(/\n/g, ' ').trim() || t('knowledge.newKnowledge');
-        const item = await kb.createItem({
-          title,
-          content: pendingContent,
-          source_kind: 'clipboard',
-        });
-        const newItem = await invoke<KnowledgeItem | null>('get_knowledge_item', { id: item.id });
-        if (newItem) {
-          kb.setSelectedItem(newItem);
-        }
-      } catch {
-        // ignore
-      } finally {
-        onPendingContentConsumed?.();
-      }
+    return () => {
+      active = false;
     };
-    createFromClipboard();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingContent]);
+  }, [openItem, showToast, sourceId, t]);
 
-  const handleNewKnowledge = useCallback(async () => {
-    try {
-      const item = await kb.createItem({ title: t('knowledge.newKnowledge') });
-      const newItem = await invoke<KnowledgeItem | null>('get_knowledge_item', { id: item.id });
-      if (newItem) {
-        kb.setSelectedItem(newItem);
+  const [backlinks, setBacklinks] = useState<KnowledgeBacklink[]>([]);
+  const [expanded, setExpanded] = useState<ReadonlySet<number> | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isDraftDirty, setIsDraftDirty] = useState(false);
+  const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
+  const [trashTarget, setTrashTarget] = useState<{ id: number; title: string } | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const [trashFailed, setTrashFailed] = useState(false);
+  const trashInFlight = useRef(false);
+  const trashOpener = useRef<HTMLElement | null>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const pendingClipboard = useClipboardToKnowledgeStore((store) => store.pendingContent);
+  const groupIdToOpen = kb.groups[0]?.id;
+  const expandedGroups = useMemo(
+    () => expanded ?? (groupIdToOpen === undefined ? EMPTY_GROUPS : new Set([groupIdToOpen])),
+    [expanded, groupIdToOpen]
+  );
+  const showGroup = (groupId: number) =>
+    setExpanded((previous) => new Set([...(previous ?? expandedGroups), groupId]));
+  const toggleGroup = (groupId: number) =>
+    setExpanded((previous) => {
+      const next = new Set(previous ?? expandedGroups);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  const leaveWorkspace = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      isDraftDirty && currentLocation.pathname !== nextLocation.pathname
+  );
+
+  const { loadGroups, loadGroupArticles, loadAllGroups, getBacklinks } = kb;
+  useEffect(() => {
+    void loadGroups();
+  }, [loadGroups]);
+
+  const trimmedQuery = searchQuery.trim();
+  const search = useKnowledgeDatabaseSearch(trimmedQuery, kb.revision);
+  const hits = search.page?.items;
+  const matchedGroups = useMemo(
+    () => [...new Map((hits ?? []).map(({ group }) => [group.id, group])).values()],
+    [hits]
+  );
+  const visibleItems = useMemo(
+    () =>
+      trimmedQuery
+        ? (hits ?? []).map(({ entry }) => entry)
+        : [...kb.groupArticles.values()].flatMap(({ items }) => items),
+    [trimmedQuery, hits, kb.groupArticles]
+  );
+  useEffect(() => {
+    if (!trimmedQuery) {
+      for (const group of kb.groups) {
+        if (expandedGroups.has(group.id)) void loadGroupArticles(group.id, 'initial');
       }
-    } catch {
-      // Will show blank form
-      kb.setSelectedItem(null);
     }
-  }, [kb, t]);
+  }, [trimmedQuery, expandedGroups, kb.groups, loadGroupArticles]);
 
-  const handleCreateGroup = useCallback(
-    async (name: string) => {
-      try {
-        await kb.createGroup(name);
-      } catch (e) {
-        showToast(t('knowledge.saveFailed'));
-      }
-    },
-    [kb, t, showToast]
-  );
+  useEffect(() => {
+    if (pendingClipboard !== null) void loadAllGroups();
+  }, [pendingClipboard, loadAllGroups]);
 
-  // Expose imperative handle for MainWindow Titlebar actions
-  useImperativeHandle(
-    ref,
-    () => ({
-      createNewKnowledge: handleNewKnowledge,
-      createNewGroup: handleCreateGroup,
-    }),
-    [handleNewKnowledge, handleCreateGroup]
-  );
+  const selectedId = kb.selectedItem?.id;
+  const selectedGroupId = kb.selectedItem?.knowledge_group_id;
+  const knowsSelectedGroup = kb.groups.some(({ id }) => id === selectedGroupId);
+  useEffect(() => {
+    // Backlinks can open an article in a group beyond the loaded tree pages.
+    if (selectedGroupId != null && !knowsSelectedGroup && kb.allGroups === null)
+      void loadAllGroups();
+  }, [selectedGroupId, knowsSelectedGroup, kb.allGroups, loadAllGroups]);
+  useEffect(() => {
+    setBacklinks([]);
+    if (selectedId === undefined) return;
+    let active = true;
+    void getBacklinks(selectedId).then((links) => {
+      if (active) setBacklinks(links);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedId, getBacklinks]);
 
-  const handleDeleteGroup = useCallback(
-    async (id: number) => {
-      try {
-        await kb.deleteGroup(id);
-      } catch (e) {
-        showToast(t('knowledge.deleteFailed'));
-      }
-    },
-    [kb, t, showToast]
-  );
+  const handleImport = async (groupId: number) => {
+    if (pendingClipboard !== null) {
+      const note = await kb.createItem({
+        title:
+          pendingClipboard.slice(0, 50).replace(/\n/g, ' ').trim() || t('knowledge.newKnowledge'),
+        content: pendingClipboard,
+        knowledge_group_id: groupId,
+        source_kind: 'clipboard',
+      });
+      const store = useClipboardToKnowledgeStore.getState();
+      if (store.pendingContent === pendingClipboard) store.setPendingContent(null);
+      const destination = kb.allGroups?.find((group) => group.id === groupId);
+      if (destination) kb.revealGroup(destination);
+      showGroup(groupId);
+      setSearchQuery('');
+      if (!isDraftDirty) kb.setSelectedItem(note);
+    }
+  };
 
-  const handleUpdateGroup = useCallback(
-    async (id: number, name: string, icon?: string, color?: string) => {
-      try {
-        await kb.updateGroup(id, name, icon, color);
-      } catch (e) {
-        showToast(t('knowledge.saveFailed'));
-      }
-    },
-    [kb, t, showToast]
-  );
+  const requestArticleChange = (action: () => void) => {
+    if (isDraftDirty) setDiscardAction(() => action);
+    else action();
+  };
+  const openArticle = (id: number) => {
+    if (selectedId === id) return;
+    requestArticleChange(() => {
+      const hit = hits?.find(({ entry }) => entry.id === id);
+      if (hit) kb.revealGroup(hit.group);
+      void kb.openItem(id).catch(() => showToast(t('knowledge.openFailed')));
+    });
+  };
+
+  const handleNewKnowledge = async (groupId: number) => {
+    try {
+      const item = await kb.createItem({
+        title: t('knowledge.newKnowledge'),
+        knowledge_group_id: groupId,
+      });
+      showGroup(groupId);
+      setSearchQuery('');
+      kb.setSelectedItem(item);
+    } catch {
+      showToast(t('knowledge.saveFailed'));
+    }
+  };
 
   const handleSave = useCallback(
     async (params: {
@@ -196,27 +189,43 @@ export const KnowledgePage = forwardRef<
         await kb.updateItem(params);
       } catch (e) {
         showToast(t('knowledge.saveFailed'));
+        throw e;
       }
     },
     [kb, t, showToast]
   );
 
-  const handleArchive = useCallback(
-    async (id: number) => {
-      try {
-        await kb.archiveItem(id);
-      } catch (e) {
-        showToast(t('knowledge.archiveFailed'));
-      }
-    },
-    [kb, t, showToast]
-  );
+  const requestTrash = (id: number) => {
+    const article =
+      kb.selectedItem?.id === id ? kb.selectedItem : visibleItems.find((entry) => entry.id === id);
+    if (!article || trashInFlight.current) return;
+    trashOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTrashFailed(false);
+    setTrashTarget({ id: article.id, title: article.title });
+  };
+
+  const confirmTrash = async () => {
+    if (!trashTarget || trashInFlight.current) return;
+    trashInFlight.current = true;
+    setTrashing(true);
+    setTrashFailed(false);
+    try {
+      await kb.archiveItem(trashTarget.id);
+      setTrashTarget(null);
+    } catch {
+      setTrashFailed(true);
+    } finally {
+      trashInFlight.current = false;
+      setTrashing(false);
+    }
+  };
 
   const handleRestore = useCallback(
     async (id: number) => {
       try {
         await kb.restoreItem(id);
-      } catch (e) {
+      } catch {
         showToast(t('knowledge.restoreFailed'));
       }
     },
@@ -227,7 +236,7 @@ export const KnowledgePage = forwardRef<
     async (id: number) => {
       try {
         await kb.deleteItem(id);
-      } catch (e) {
+      } catch {
         showToast(t('knowledge.deleteFailed'));
       }
     },
@@ -235,88 +244,187 @@ export const KnowledgePage = forwardRef<
   );
 
   return (
-    <div className="flex h-full overflow-hidden bg-[var(--bg-base)]">
-      {/* Left panel: nav + item list, drag-resizable */}
-      <div
-        style={{ width: leftWidth }}
-        className="flex flex-col shrink-0 border-r border-border/30 overflow-hidden bg-[var(--bg-elevated)]"
+    <div className="relative flex h-full overflow-hidden bg-[var(--bg-base)]">
+      <aside
+        id="workspace-sidebar"
+        ref={sidebarRef}
+        aria-label={t('knowledge.tabKnowledge')}
+        hidden={sidebarCollapsed}
+        className={cn(
+          'workspace-module-sidebar shrink-0 flex-col overflow-hidden border-r border-border/60',
+          sidebarCollapsed ? 'hidden' : 'flex'
+        )}
       >
-        {/* Navigation */}
         <KnowledgeSidebar
-          groups={kb.groups}
-          activeFilter={kb.groupFilter}
-          onFilterChange={kb.setGroupFilter}
-          onCreateGroup={handleCreateGroup}
-          onDeleteGroup={handleDeleteGroup}
-          onUpdateGroup={handleUpdateGroup}
-          onNewKnowledge={handleNewKnowledge}
-          integrated
+          groups={trimmedQuery ? matchedGroups : kb.groups}
+          items={visibleItems}
+          groupsPage={kb.groupsPage}
+          groupArticles={kb.groupArticles}
+          searchPage={search.page}
+          onMoreGroups={() => void kb.loadMoreGroups()}
+          onMoreArticles={(id) =>
+            void kb.loadGroupArticles(id, kb.groupArticles.get(id)?.failed ? 'refresh' : 'more')
+          }
+          onMoreSearch={() => void search.loadMore()}
+          onRetrySearch={() => void search.retry()}
+          selectedId={selectedId}
+          expandedGroups={expandedGroups}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onToggleGroup={toggleGroup}
+          onOpenArticle={openArticle}
+          hasDirtyDraft={isDraftDirty}
+          onRenameArticle={kb.renameItem}
+          onTrashArticle={requestTrash}
+          onCreateGroup={async (name) => {
+            const group = await kb.createGroup(name);
+            showGroup(group.id);
+            setSearchQuery('');
+          }}
+          onDeleteGroup={kb.deleteGroup}
+          onUpdateGroup={kb.updateGroup}
+          onAddDocument={(group) =>
+            requestArticleChange(() => {
+              void handleNewKnowledge(group.id);
+            })
+          }
         />
+      </aside>
 
-        {/* Item list */}
-        <div className="flex-1 overflow-hidden border-t border-border/30">
-          <KnowledgeItemList
-            items={kb.items}
-            selectedItem={kb.selectedItem}
-            searchQuery={kb.searchQuery}
-            searchResults={searchResults}
-            isLoading={kb.isLoading}
-            onSelectItem={kb.setSelectedItem}
-            onSearchChange={(q) => {
-              kb.setSearchQuery(q);
-              if (!q.trim()) setSearchResults(null);
+      {/* Resize handle */}
+      {!sidebarCollapsed && shell?.resizeKnowledgeSidebar && (
+        <KnowledgeResizeHandle onResize={shell.resizeKnowledgeSidebar} />
+      )}
+
+      {/* Detail panel */}
+      <div className="workspace-content flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-elevated)]">
+        {pendingClipboard !== null && (
+          <KnowledgeGroupPicker
+            groups={kb.allGroups ?? kb.groups}
+            onChoose={handleImport}
+            onCancel={() => {
+              useClipboardToKnowledgeStore.getState().setPendingContent(null);
             }}
-            onSearch={kb.loadItems}
-            onSelectSearchResult={(result) => {
-              const found = kb.items.find((i) => i.id === result.id);
-              if (found) {
-                kb.setSelectedItem(found);
+          />
+        )}
+        <div className="min-h-0 flex-1">
+          <KnowledgeDetailPanel
+            key={kb.selectedItem?.id ?? 'empty'}
+            item={kb.selectedItem}
+            groups={kb.allGroups ?? kb.groups}
+            backlinks={backlinks}
+            allTags={kb.allTags}
+            onRequestGroups={kb.loadAllGroups}
+            onRequestTags={kb.loadAllTags}
+            onSave={handleSave}
+            onRequestTrash={requestTrash}
+            onRestore={handleRestore}
+            onDelete={handleDelete}
+            onDirtyChange={setIsDraftDirty}
+            onAddToChat={() => {
+              const article = kb.selectedItem;
+              if (!article || article.status !== 'active') return;
+              if (
+                useChatSources
+                  .getState()
+                  .add([{ kind: 'knowledge', id: article.id, title: article.title }])
+              ) {
+                void navigate('/chat');
               } else {
-                invoke<KnowledgeItem | null>('get_knowledge_item', { id: result.id }).then(
-                  (item) => {
-                    if (item) kb.setSelectedItem(item);
-                  }
-                );
+                showToast(t('chat.sourceLimit'));
               }
             }}
+            onNavigateToItem={(item) => openArticle(typeof item === 'number' ? item : item.id)}
           />
         </div>
       </div>
 
-      {/* Resize handle */}
-      <KnowledgeResizeHandle onResize={handleResize} />
-
-      {/* Right panel: detail */}
-      <div className="flex-1 min-w-0 overflow-hidden bg-[var(--bg-elevated)]">
-        <KnowledgeDetailPanel
-          item={kb.selectedItem}
-          groups={kb.groups}
-          backlinks={backlinks}
-          allTags={kb.getAllTags()}
-          onSave={handleSave}
-          onArchive={handleArchive}
-          onRestore={handleRestore}
-          onDelete={handleDelete}
-          onNewItem={handleNewKnowledge}
-          onNavigateToItem={(id) => {
-            const target = kb.items.find((i) => i.id === id);
-            if (target) kb.setSelectedItem(target);
+      <AlertDialog
+        open={trashTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !trashInFlight.current) setTrashTarget(null);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = trashOpener.current;
+            if (opener?.isConnected && opener !== document.body) opener.focus();
+            else
+              sidebarRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+            trashOpener.current = null;
           }}
-        />
-      </div>
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('knowledge.moveToTrash')}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {t(
+                isDraftDirty && selectedId === trashTarget?.id
+                  ? 'knowledge.moveDirtyToTrashConfirm'
+                  : 'knowledge.moveToTrashConfirm',
+                { title: trashTarget?.title }
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {trashFailed && (
+            <p role="alert" className="text-sm text-destructive">
+              {t('knowledge.moveToTrashFailed')}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={trashing}>{t('settings.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={trashing}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmTrash();
+              }}
+            >
+              {t('knowledge.moveToTrash')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-      {/* AI chat panel */}
-      {aiPanelOpen && (
-        <>
-          <KnowledgeResizeHandle onResize={handleAiResize} />
-          <div
-            style={{ width: aiPanelWidth }}
-            className="flex flex-col shrink-0 border-l border-border/30 overflow-hidden bg-[var(--bg-elevated)]"
-          >
-            <AiChatPanel onClose={() => onToggleAiPanel?.()} />
-          </div>
-        </>
-      )}
+      <AlertDialog
+        open={leaveWorkspace.state === 'blocked' || discardAction !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDiscardAction(null);
+            if (leaveWorkspace.state === 'blocked') leaveWorkspace.reset();
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('knowledge.unsaved')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                discardAction
+                  ? 'knowledge.switchUnsavedDescription'
+                  : 'knowledge.leaveUnsavedDescription'
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('settings.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault();
+                if (leaveWorkspace.state === 'blocked') leaveWorkspace.proceed();
+                else if (discardAction) {
+                  setDiscardAction(null);
+                  discardAction();
+                }
+              }}
+            >
+              {t('knowledge.discardChanges')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
-});
+}

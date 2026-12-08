@@ -1,3 +1,4 @@
+import { arrowWings } from '../annotationGeometry';
 import type { ArrowShape, Point, Shape, ToolState } from '../types';
 import { type BaseTool, genShapeId } from './BaseTool';
 
@@ -28,7 +29,8 @@ export class ArrowTool implements BaseTool {
     this.tempShape = { ...this.tempShape, x2: pos.x, y2: pos.y };
   }
 
-  onMouseUp(_pos: Point, _state: ToolState): Shape | null {
+  onMouseUp(pos: Point, state: ToolState): Shape | null {
+    this.onMouseMove(pos, state);
     const shape = this.tempShape;
     this.tempShape = null;
     if (!shape) return null;
@@ -45,8 +47,7 @@ export class ArrowTool implements BaseTool {
   renderShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
     const s = shape as ArrowShape;
     const { x1, y1, x2, y2, strokeColor, strokeWidth } = s;
-    const headLength = strokeWidth * 4 + 8;
-    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const [leftWing, rightWing] = arrowWings(s);
 
     ctx.save();
     ctx.strokeStyle = strokeColor;
@@ -63,15 +64,9 @@ export class ArrowTool implements BaseTool {
     // Draw arrowhead
     ctx.beginPath();
     ctx.moveTo(x2, y2);
-    ctx.lineTo(
-      x2 - headLength * Math.cos(angle - Math.PI / 6),
-      y2 - headLength * Math.sin(angle - Math.PI / 6)
-    );
+    ctx.lineTo(leftWing.x, leftWing.y);
     ctx.moveTo(x2, y2);
-    ctx.lineTo(
-      x2 - headLength * Math.cos(angle + Math.PI / 6),
-      y2 - headLength * Math.sin(angle + Math.PI / 6)
-    );
+    ctx.lineTo(rightWing.x, rightWing.y);
     ctx.stroke();
     ctx.restore();
   }

@@ -98,6 +98,57 @@ pub struct KnowledgeItem {
     pub source_clipboard_id: Option<i64>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct KnowledgeEntry {
+    pub id: i64,
+    pub title: String,
+    pub knowledge_group_id: i64,
+    pub status: String,
+    pub tags: Vec<String>,
+}
+
+pub struct KnowledgeOverviewEntry {
+    pub id: i64,
+    pub title: String,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KnowledgePageResult<T> {
+    pub items: Vec<T>,
+    pub has_more: bool,
+}
+
+impl<T> KnowledgePageResult<T> {
+    pub fn from_rows(mut items: Vec<T>, limit: u32) -> Self {
+        let has_more = items.len() > limit as usize;
+        items.truncate(limit as usize);
+        Self { items, has_more }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct KnowledgeSidebarSearchHit {
+    #[serde(skip)]
+    pub excerpt: String,
+    pub entry: KnowledgeEntry,
+    pub group: KnowledgeGroup,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KnowledgeTitle {
+    pub title: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KnowledgeTrashEntry {
+    pub id: i64,
+    pub title: String,
+    pub group_name: Option<String>,
+    pub expires_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeSearchResult {
     pub id: i64,
@@ -142,6 +193,8 @@ pub struct KnowledgeItemSeed {
 pub struct AppConfig {
     pub shortcut: String,
     pub max_history_size: usize,
+    #[serde(default = "default_knowledge_trash_retention_days")]
+    pub knowledge_trash_retention_days: u16,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_theme")]
@@ -178,6 +231,10 @@ pub struct AppConfig {
     // Custom API base URL (leave empty for default)
     #[serde(default)]
     pub api_base_url: String,
+}
+
+fn default_knowledge_trash_retention_days() -> u16 {
+    30
 }
 
 fn default_screenshot_shortcut() -> String {
@@ -217,6 +274,7 @@ impl Default for AppConfig {
         Self {
             shortcut: "CommandOrControl+Shift+V".to_string(),
             max_history_size: 20,
+            knowledge_trash_retention_days: default_knowledge_trash_retention_days(),
             language: "auto".to_string(),
             theme: "auto".to_string(),
             compact_mode: false,
@@ -235,6 +293,14 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub(crate) fn valid_knowledge_trash_retention_days(days: u16) -> bool {
+        (1..=365).contains(&days)
+    }
+
+    pub(crate) fn knowledge_trash_deadline(&self, now: chrono::DateTime<chrono::Utc>) -> i64 {
+        (now + chrono::Duration::days(i64::from(self.knowledge_trash_retention_days))).timestamp()
+    }
+
     /// Load config from database, falling back to defaults if not found.
     pub fn from_db(db: &Arc<Database>) -> Self {
         let config_values = db.get_all_config().unwrap_or_default();
@@ -248,6 +314,11 @@ impl AppConfig {
                 .get("max_history_size")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(20),
+            knowledge_trash_retention_days: config_values
+                .get("knowledge_trash_retention_days")
+                .and_then(|value| value.parse().ok())
+                .filter(|days| Self::valid_knowledge_trash_retention_days(*days))
+                .unwrap_or_else(default_knowledge_trash_retention_days),
             language: config_values
                 .get("language")
                 .cloned()
@@ -308,6 +379,7 @@ impl AppConfig {
         let config_values = serde_json::json!({
             "shortcut": self.shortcut,
             "max_history_size": self.max_history_size.to_string(),
+            "knowledge_trash_retention_days": self.knowledge_trash_retention_days,
             "language": self.language,
             "theme": self.theme,
             "compact_mode": self.compact_mode.to_string(),
@@ -353,6 +425,26 @@ pub struct ScreenInfo {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CaptureSelection {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CaptureWindow {
+    pub id: String,
+    pub owner_pid: u64,
+    pub app_name: String,
+    pub title: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CaptureResult {
     pub id: u32,
     pub path: String,
@@ -361,24 +453,12 @@ pub struct CaptureResult {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AiConversation {
-    pub id: i64,
-    pub title: String,
-    pub session_id: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AiChatMessage {
-    pub id: i64,
-    pub conversation_id: i64,
-    pub role: String,
-    pub content: String,
-    pub is_error: bool,
-    pub sort_order: i64,
-    pub created_at: String,
+    pub desktop_width: u32,
+    pub desktop_height: u32,
+    #[serde(default)]
+    pub top_safe_inset: u32,
+    #[serde(default)]
+    pub suggested_selection: Option<CaptureSelection>,
+    #[serde(default)]
+    pub windows: Vec<CaptureWindow>,
 }

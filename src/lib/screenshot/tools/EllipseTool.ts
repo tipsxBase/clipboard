@@ -1,3 +1,4 @@
+import { dragShapeBounds } from '../annotationGeometry';
 import type { EllipseShape, Point, Shape, ToolState } from '../types';
 import { type BaseTool, genShapeId } from './BaseTool';
 
@@ -26,19 +27,22 @@ export class EllipseTool implements BaseTool {
     };
   }
 
-  onMouseMove(pos: Point, _state: ToolState): void {
+  onMouseMove(pos: Point, state: ToolState): void {
     if (!this.tempShape) return;
-    const cx = (pos.x + this.startPos.x) / 2;
-    const cy = (pos.y + this.startPos.y) / 2;
-    const rx = Math.abs(pos.x - this.startPos.x) / 2;
-    const ry = Math.abs(pos.y - this.startPos.y) / 2;
-    this.tempShape = { ...this.tempShape, cx, cy, rx, ry };
+    const { x, y, w, h } = dragShapeBounds(
+      this.startPos,
+      pos,
+      state.selection,
+      state.constrain ?? false
+    );
+    this.tempShape = { ...this.tempShape, cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 };
   }
 
-  onMouseUp(_pos: Point, _state: ToolState): Shape | null {
+  onMouseUp(pos: Point, state: ToolState): Shape | null {
+    this.onMouseMove(pos, state);
     const shape = this.tempShape;
     this.tempShape = null;
-    if (!shape || shape.rx < 5 || shape.ry < 5) return null;
+    if (!shape || shape.rx < 2.5 || shape.ry < 2.5) return null;
     return shape;
   }
 

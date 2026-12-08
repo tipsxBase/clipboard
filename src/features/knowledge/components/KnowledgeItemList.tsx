@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Clock, Search } from 'lucide-react';
 import type { KnowledgeItem, KnowledgeSearchResult } from '@/types';
@@ -9,6 +10,7 @@ interface KnowledgeItemListProps {
   searchQuery: string;
   searchResults?: KnowledgeSearchResult[] | null;
   isLoading: boolean;
+  navigation?: ReactNode;
   onSelectItem: (item: KnowledgeItem) => void;
   onSearchChange: (q: string) => void;
   onSearch: () => void;
@@ -21,6 +23,7 @@ export function KnowledgeItemList({
   searchQuery,
   searchResults,
   isLoading,
+  navigation,
   onSelectItem,
   onSearchChange,
   onSearch,
@@ -29,7 +32,7 @@ export function KnowledgeItemList({
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* Search bar */}
       <div className="px-2 py-1.5 border-b border-border/30">
         <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-muted/40 text-muted-foreground">
@@ -41,14 +44,20 @@ export function KnowledgeItemList({
             onKeyDown={(e) => {
               if (e.key === 'Enter') onSearch();
             }}
-            className="flex-1 bg-transparent text-xs outline-none text-foreground placeholder:text-muted-foreground/60"
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none text-foreground placeholder:text-muted-foreground/60"
             placeholder={t('knowledge.searchPlaceholder')}
           />
         </div>
       </div>
 
+      {navigation && (
+        <div className="max-h-[40%] shrink-0 overflow-y-auto border-b border-border/30">
+          {navigation}
+        </div>
+      )}
+
       {/* Items */}
-      <div className="flex-1 overflow-y-auto px-1.5 py-1.5 space-y-0.5 scrollbar-thin">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5 space-y-0.5 scrollbar-thin">
         {isLoading ? (
           <div className="flex items-center justify-center h-20 text-xs text-muted-foreground">
             <Clock className="size-4 mr-2 animate-spin" />

@@ -44,7 +44,7 @@ function formatKey(key: string): string {
 }
 
 // Format shortcut string for display
-function formatShortcutForDisplay(shortcut: string): string {
+export function formatShortcutForDisplay(shortcut: string): string {
   return shortcut
     .replace(/\+/g, ' + ')
     .replace(/CommandOrControl/g, 'Cmd')
@@ -58,7 +58,7 @@ function keysToShortcut(keys: Set<string>): string {
   const parts: string[] = [];
   const normalKeys: string[] = [];
 
-  keys.forEach(key => {
+  keys.forEach((key) => {
     if (key === 'Meta' || key === 'OS') {
       parts.push('CommandOrControl');
     } else if (key === 'Control') {
@@ -82,6 +82,7 @@ function keysToShortcut(keys: Set<string>): string {
 interface ShortcutRecorderProps {
   value: string;
   onChange: (shortcut: string) => void;
+  onRecordingChange?: (isRecording: boolean) => void;
   placeholder?: string;
   disabled?: boolean;
 }
@@ -89,6 +90,7 @@ interface ShortcutRecorderProps {
 export function ShortcutRecorder({
   value,
   onChange,
+  onRecordingChange,
   placeholder,
   disabled,
 }: ShortcutRecorderProps) {
@@ -110,6 +112,7 @@ export function ShortcutRecorder({
       // ESC cancels recording
       if (e.key === 'Escape') {
         setIsRecording(false);
+        onRecordingChange?.(false);
         setPressedKeys(new Set());
         setDisplayText(value ? formatShortcutForDisplay(value) : '');
         return;
@@ -123,6 +126,7 @@ export function ShortcutRecorder({
           setDisplayText(formatShortcutForDisplay(shortcut));
         }
         setIsRecording(false);
+        onRecordingChange?.(false);
         setPressedKeys(new Set());
         return;
       }
@@ -149,6 +153,7 @@ export function ShortcutRecorder({
           setDisplayText(formatShortcutForDisplay(shortcut));
         }
         setIsRecording(false);
+        onRecordingChange?.(false);
         setPressedKeys(new Set());
       }
     };
@@ -161,15 +166,16 @@ export function ShortcutRecorder({
       document.removeEventListener('keydown', handleKeyDownCapture, true);
       document.removeEventListener('keyup', handleKeyUpCapture, true);
     };
-  }, [isRecording, pressedKeys, value, onChange]);
+  }, [isRecording, pressedKeys, value, onChange, onRecordingChange]);
 
   // Start recording on focus
   const handleFocus = useCallback(() => {
     if (disabled) return;
     setIsRecording(true);
+    onRecordingChange?.(true);
     setPressedKeys(new Set());
     setDisplayText(t('settings.pressShortcut'));
-  }, [disabled, t]);
+  }, [disabled, onRecordingChange, t]);
 
   // Cancel recording on blur (if not already confirmed)
   const handleBlur = useCallback(() => {
@@ -182,9 +188,10 @@ export function ShortcutRecorder({
         setDisplayText(value ? formatShortcutForDisplay(value) : '');
       }
       setIsRecording(false);
+      onRecordingChange?.(false);
       setPressedKeys(new Set());
     }
-  }, [isRecording, pressedKeys, value, onChange]);
+  }, [isRecording, pressedKeys, value, onChange, onRecordingChange]);
 
   // Update display when value changes externally
   useEffect(() => {

@@ -1,42 +1,49 @@
-/**
- * KnowledgeSidebar - Premium SaaS Sidebar Component
- *
- * Frosted glass, collapsible sidebar (56px ↔ 200px)
- * Design: Linear + Arc + Raycast inspired
- */
-import { useState, useCallback } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
-  Library,
-  Star,
-  Archive,
-  ChevronLeft,
-  ChevronRight,
-  FolderOpen,
+  Book,
+  Bookmark,
+  Box,
+  Briefcase,
+  Code,
   Folder,
-  Plus,
+  FolderOpen,
+  Flag,
+  Heart,
+  Home,
+  Lightbulb,
   MoreHorizontal,
   Pencil,
-  Trash2,
-  Check,
-  X,
-  Heart,
-  Bookmark,
-  Tag,
-  Briefcase,
-  Home,
-  Code,
-  Book,
-  Lightbulb,
   Pin,
-  Flag,
-  Box,
+  Plus,
+  Search,
+  Star,
+  Tag,
+  Trash2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import type { KnowledgeGroup } from '@/types';
-import type { KnowledgeGroupFilter } from '../hooks/useKnowledge';
+import type { KnowledgeEntry, KnowledgeGroup, KnowledgeSidebarSearchHit } from '@/types';
+import { KnowledgeArticleRow } from './KnowledgeArticleRow';
+import type { PageState } from '../hooks/useKnowledgePages';
 
-const ICON_MAP: Record<string, React.ElementType> = {
+const icons = {
   folder: Folder,
   star: Star,
   heart: Heart,
@@ -51,432 +58,481 @@ const ICON_MAP: Record<string, React.ElementType> = {
   pin: Pin,
   flag: Flag,
 };
+const colors = ['', '#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899'];
 
-function GroupIcon({ icon, color }: { icon: string; color?: string }) {
-  const IconComponent = ICON_MAP[icon] ?? Folder;
-  return <IconComponent className="w-4 h-4 shrink-0" style={color ? { color } : undefined} />;
-}
-
-interface KnowledgeSidebarProps {
+interface Props {
   groups: KnowledgeGroup[];
-  activeFilter: KnowledgeGroupFilter;
-  onFilterChange: (filter: KnowledgeGroupFilter) => void;
+  items: KnowledgeEntry[];
+  selectedId?: number;
+  expandedGroups: ReadonlySet<number>;
+  searchQuery: string;
+  groupsPage?: PageState<KnowledgeGroup>;
+  groupArticles: ReadonlyMap<number, PageState<KnowledgeEntry>>;
+  searchPage?: PageState<KnowledgeSidebarSearchHit>;
+  onMoreGroups: () => void;
+  onMoreArticles: (groupId: number) => void;
+  onMoreSearch: () => void;
+  onRetrySearch: () => void;
+  onSearchChange: (query: string) => void;
+  onToggleGroup: (id: number) => void;
+  onOpenArticle: (id: number) => void;
+  hasDirtyDraft: boolean;
+  onRenameArticle: (id: number, title: string) => Promise<void>;
+  onTrashArticle: (id: number) => void;
   onCreateGroup: (name: string) => Promise<void>;
   onDeleteGroup: (id: number) => Promise<void>;
   onUpdateGroup: (id: number, name: string, icon?: string, color?: string) => Promise<void>;
-  onNewKnowledge: () => void;
-  /** When true: full-width, always expanded, auto height (for use inside left panel) */
-  integrated?: boolean;
+  onAddDocument: (group: KnowledgeGroup) => void;
+  actions?: ReactNode;
 }
-
-const COLOR_OPTIONS = [
-  '',
-  '#ef4444',
-  '#f97316',
-  '#eab308',
-  '#22c55e',
-  '#06b6d4',
-  '#3b82f6',
-  '#8b5cf6',
-  '#ec4899',
-];
 
 export function KnowledgeSidebar({
   groups,
-  activeFilter,
-  onFilterChange,
+  items,
+  selectedId,
+  expandedGroups,
+  searchQuery,
+  groupsPage,
+  groupArticles,
+  searchPage,
+  onMoreGroups,
+  onMoreArticles,
+  onMoreSearch,
+  onRetrySearch,
+  onSearchChange,
+  onToggleGroup,
+  onOpenArticle,
+  hasDirtyDraft,
+  onRenameArticle,
+  onTrashArticle,
   onCreateGroup,
   onDeleteGroup,
   onUpdateGroup,
-  onNewKnowledge,
-  integrated = false,
-}: KnowledgeSidebarProps) {
+  onAddDocument,
+  actions,
+}: Props) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(true);
-  // In integrated mode always expand; override any local toggle
-  const effectiveExpanded = integrated ? true : expanded;
-  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [menuAnchor, setMenuAnchor] = useState<{ id: number; x: number; y: number } | null>(null);
-  const [editingGroup, setEditingGroup] = useState<KnowledgeGroup | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editIcon, setEditIcon] = useState('folder');
-  const [editColor, setEditColor] = useState('');
-
-  const toggleExpanded = useCallback(() => {
-    setExpanded((prev) => !prev);
-  }, []);
-
-  const isActive = (filter: KnowledgeGroupFilter) => {
-    if (filter === activeFilter) return true;
-    if (
-      typeof filter === 'object' &&
-      typeof activeFilter === 'object' &&
-      filter.groupId === activeFilter.groupId
-    )
-      return true;
-    return false;
-  };
-
-  const handleCreateGroup = async () => {
-    const name = newGroupName.trim();
-    if (!name) {
-      setIsCreatingGroup(false);
-      setNewGroupName('');
-      return;
+  const [form, setForm] = useState<{ id?: number; name: string; icon: string; color: string }>();
+  const [deleting, setDeleting] = useState<KnowledgeGroup>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [closedMatches, setClosedMatches] = useState<ReadonlySet<number>>(new Set());
+  const byGroup = useMemo(() => {
+    const grouped = new Map<number, KnowledgeEntry[]>();
+    for (const item of items) {
+      if (item.status !== 'active') continue;
+      if (!grouped.has(item.knowledge_group_id)) grouped.set(item.knowledge_group_id, []);
+      grouped.get(item.knowledge_group_id)!.push(item);
     }
-    await onCreateGroup(name);
-    setIsCreatingGroup(false);
-    setNewGroupName('');
-  };
+    return grouped;
+  }, [items]);
+  const searching = Boolean(searchQuery.trim());
+  const rootPage = searching ? searchPage : groupsPage;
+  const loadingRoot = !rootPage || (!rootPage.loaded && !rootPage.failed);
 
-  const startEditGroup = (group: KnowledgeGroup) => {
-    setEditName(group.name);
-    setEditIcon(group.icon ?? 'folder');
-    setEditColor(group.color ?? '');
-    setMenuAnchor(null);
-    setEditingGroup(group);
-  };
+  const renderArticle = (item: KnowledgeEntry) => (
+    <KnowledgeArticleRow
+      key={item.id}
+      article={item}
+      selected={item.id === selectedId}
+      deferPointerOpen={hasDirtyDraft && item.id !== selectedId}
+      onOpen={onOpenArticle}
+      onRename={onRenameArticle}
+      onTrash={onTrashArticle}
+    />
+  );
+  const folderAction =
+    'pointer-events-none opacity-0 group-hover/folder:pointer-events-auto group-hover/folder:opacity-100 group-focus-within/folder:pointer-events-auto group-focus-within/folder:opacity-100 data-[state=open]:opacity-100';
 
-  const handleSaveEdit = async () => {
-    if (!editingGroup) return;
-    const name = editName.trim();
-    if (name) {
-      await onUpdateGroup(editingGroup.id, name, editIcon || undefined, editColor || undefined);
+  const confirm = async () => {
+    if (busy || (!deleting && !form?.name.trim())) return;
+    setError('');
+    setBusy(true);
+    try {
+      if (deleting) {
+        await onDeleteGroup(deleting.id);
+        setDeleting(undefined);
+      } else if (form) {
+        if (form.id) await onUpdateGroup(form.id, form.name.trim(), form.icon, form.color);
+        else await onCreateGroup(form.name.trim());
+        setForm(undefined);
+      }
+    } catch (error) {
+      setError(
+        t(
+          String(error).includes('knowledge_group_not_empty')
+            ? 'knowledge.groupNotEmpty'
+            : 'knowledge.saveFailed'
+        )
+      );
+    } finally {
+      setBusy(false);
     }
-    setEditingGroup(null);
   };
-
-  const sidebarWidth = integrated ? 'w-full' : effectiveExpanded ? 'w-[200px]' : 'w-[56px]';
 
   return (
-    <>
-      <div
-        className={cn(
-          'glass-sidebar sidebar-collapse flex flex-col select-none overflow-hidden',
-          integrated ? '' : 'h-full',
-          sidebarWidth
-        )}
-      >
-        {/* Top: Logo + Toggle (hidden in integrated mode) */}
-        {!integrated && (
-          <div className="flex items-center justify-between px-3 h-10 border-b border-border/30">
-            {effectiveExpanded && (
-              <span className="text-xs font-semibold tracking-wide text-muted-foreground">
-                Clipboard
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={toggleExpanded}
-              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
-              title={
-                effectiveExpanded ? t('knowledge.collapseSidebar') : t('knowledge.expandSidebar')
-              }
-            >
-              {effectiveExpanded ? (
-                <ChevronLeft className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-        )}
-
-        {/* New Knowledge Button — hidden in integrated mode (topbar already has it) */}
-        {!integrated && (
-          <div className="px-2 py-2 border-b border-border/30">
-            <button
-              type="button"
-              onClick={onNewKnowledge}
-              className={cn(
-                'w-full flex items-center gap-2 px-2 py-2 rounded-lg text-xs font-medium transition-colors',
-                'text-primary hover:bg-primary/10',
-                effectiveExpanded ? 'justify-start' : 'justify-center'
-              )}
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              {effectiveExpanded && <span>{t('knowledge.newKnowledge')}</span>}
-            </button>
-          </div>
-        )}
-
-        {/* Navigation Items */}
-        <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
-          {/* All */}
-          <button
-            type="button"
-            className={cn(
-              'sidebar-item',
-              isActive('all') && 'sidebar-item-active',
-              effectiveExpanded ? 'justify-start' : 'justify-center'
-            )}
-            onClick={() => onFilterChange('all')}
-            title={!effectiveExpanded ? t('knowledge.allKnowledge') : undefined}
-          >
-            <Library className="w-4 h-4 shrink-0" />
-            {effectiveExpanded && (
-              <span className="text-xs font-medium">{t('knowledge.allKnowledge')}</span>
-            )}
-          </button>
-
-          {/* Ungrouped */}
-          <button
-            type="button"
-            className={cn(
-              'sidebar-item',
-              isActive('ungrouped') && 'sidebar-item-active',
-              effectiveExpanded ? 'justify-start' : 'justify-center'
-            )}
-            onClick={() => onFilterChange('ungrouped')}
-            title={!effectiveExpanded ? t('knowledge.ungrouped') : undefined}
-          >
-            <FolderOpen className="w-4 h-4 shrink-0" />
-            {effectiveExpanded && <span className="text-xs">{t('knowledge.ungrouped')}</span>}
-          </button>
-
-          {/* Divider */}
-          {groups.length > 0 && <div className="my-2 mx-2 border-t border-border/30" />}
-
-          {/* Groups */}
-          {groups.length > 0 && (
-            <div className="space-y-0.5">
-              {groups.map((group) => (
-                <div key={group.id} className="relative group/item">
-                  <button
-                    type="button"
-                    className={cn(
-                      'sidebar-item',
-                      isActive({ groupId: group.id }) && 'sidebar-item-active',
-                      effectiveExpanded ? 'justify-start' : 'justify-center'
-                    )}
-                    onClick={() => onFilterChange({ groupId: group.id })}
-                    title={!effectiveExpanded ? group.name : undefined}
-                  >
-                    <GroupIcon icon={group.icon} color={group.color} />
-                    {effectiveExpanded && <span className="text-xs truncate">{group.name}</span>}
-                  </button>
-
-                  {/* Context menu trigger */}
-                  {effectiveExpanded && (
-                    <button
-                      type="button"
-                      className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 p-1 rounded hover:bg-accent transition-opacity"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (menuAnchor?.id === group.id) {
-                          setMenuAnchor(null);
-                        } else {
-                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          setMenuAnchor({ id: group.id, x: rect.right + 4, y: rect.top });
-                        }
-                      }}
-                    >
-                      <MoreHorizontal className="w-3 h-3 text-muted-foreground" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </nav>
-
-        {/* Bottom section */}
-        <div className="border-t border-border/30 py-2 px-2 space-y-0.5">
-          {/* Create group inline — hidden in integrated mode (topbar already has it) */}
-          {effectiveExpanded && !integrated && (
-            <>
-              {isCreatingGroup ? (
-                <div className="flex items-center gap-2 px-2 py-1.5 sidebar-item">
-                  <Folder className="w-4 h-4 text-muted-foreground shrink-0" />
-                  <input
-                    type="text"
-                    value={newGroupName}
-                    onChange={(e) => setNewGroupName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCreateGroup();
-                      if (e.key === 'Escape') {
-                        setIsCreatingGroup(false);
-                        setNewGroupName('');
-                      }
-                    }}
-                    onBlur={handleCreateGroup}
-                    className="flex-1 bg-transparent text-xs outline-none border-b border-primary text-foreground placeholder-muted-foreground"
-                    placeholder={t('knowledge.groupNamePlaceholder')}
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={handleCreateGroup}
-                    className="p-1 hover:text-foreground text-muted-foreground"
-                  >
-                    <Check className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setIsCreatingGroup(false);
-                      setNewGroupName('');
-                    }}
-                    className="p-1 hover:text-foreground text-muted-foreground"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="sidebar-item hover:text-foreground"
-                  onClick={() => setIsCreatingGroup(true)}
-                >
-                  <Plus className="w-4 h-4 shrink-0" />
-                  {effectiveExpanded && <span className="text-xs">{t('knowledge.newGroup')}</span>}
-                </button>
-              )}
-            </>
-          )}
-
-          {/* Archived */}
-          <button
-            type="button"
-            className={cn(
-              'sidebar-item',
-              isActive('archived') && 'sidebar-item-active',
-              effectiveExpanded ? 'justify-start' : 'justify-center'
-            )}
-            onClick={() => onFilterChange('archived')}
-            title={!effectiveExpanded ? t('knowledge.archived') : undefined}
-          >
-            <Archive className="w-4 h-4 shrink-0" />
-            {effectiveExpanded && <span className="text-xs">{t('knowledge.archived')}</span>}
-          </button>
-        </div>
-      </div>
-
-      {/* Context dropdown menu */}
-      {menuAnchor &&
-        (() => {
-          const activeGroup = groups.find((g) => g.id === menuAnchor.id);
-          if (!activeGroup) return null;
-          return (
-            <div
-              className="z-[9999] bg-popover border border-border rounded-lg shadow-lg py-1 w-36"
-              style={{ position: 'fixed', left: menuAnchor.x, top: menuAnchor.y }}
-            >
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent text-foreground"
-                onClick={() => startEditGroup(activeGroup)}
-              >
-                <Pencil className="w-3 h-3" />
-                <span>{t('knowledge.editGroup')}</span>
-              </button>
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent text-destructive"
-                onClick={() => {
-                  setMenuAnchor(null);
-                  onDeleteGroup(activeGroup.id);
-                }}
-              >
-                <Trash2 className="w-3 h-3" />
-                <span>{t('knowledge.deleteGroup')}</span>
-              </button>
-            </div>
-          );
-        })()}
-
-      {/* Edit Group Modal */}
-      {editingGroup && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          onClick={() => setEditingGroup(null)}
+    <section aria-label={t('knowledge.groups')} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 px-3 pt-2">
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-muted-foreground">
+          {t('knowledge.groups')}
+        </h1>
+        {actions}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('knowledge.newGroup')}
+          title={t('knowledge.newGroup')}
+          onClick={() => {
+            setError('');
+            setForm({ name: '', icon: 'folder', color: '' });
+          }}
         >
-          <div
-            className="bg-popover border border-border rounded-xl shadow-xl p-4 w-64"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-xs font-semibold text-foreground mb-3">{t('knowledge.editGroup')}</p>
-
-            {/* Name */}
-            <input
-              type="text"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSaveEdit();
-                if (e.key === 'Escape') setEditingGroup(null);
-              }}
-              className="w-full bg-transparent border border-border rounded-lg px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary mb-3"
-              placeholder={t('knowledge.groupNamePlaceholder')}
-              autoFocus
-            />
-
-            {/* Icon selector */}
-            <p className="text-[10px] text-muted-foreground mb-1">{t('knowledge.groupIcon')}</p>
-            <div className="flex flex-wrap gap-1 mb-3">
-              {Object.entries(ICON_MAP).map(([key, IconComp]) => (
-                <button
-                  key={key}
-                  type="button"
-                  title={key}
+          <Plus aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="relative mx-3 my-2 shrink-0">
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          type="search"
+          value={searchQuery}
+          onChange={(event) => {
+            setClosedMatches(new Set());
+            onSearchChange(event.target.value);
+          }}
+          aria-label={t('knowledge.searchPlaceholder')}
+          placeholder={t('knowledge.searchPlaceholder')}
+          className="h-7 pl-7 text-xs"
+        />
+      </div>
+      <nav
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1"
+        aria-label={t('knowledge.groups')}
+      >
+        {loadingRoot ? (
+          <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
+            {t('knowledge.loading')}
+          </p>
+        ) : !rootPage?.failed && groups.length === 0 && !searching ? (
+          <p className="px-2 py-2 text-xs text-muted-foreground">{t('knowledge.noGroups')}</p>
+        ) : !rootPage?.failed && searching && byGroup.size === 0 ? (
+          <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
+            {t('knowledge.noItems')}
+          </p>
+        ) : null}
+        <ul className="space-y-0.5">
+          {groups.map((group) => {
+            const expanded = searching
+              ? !closedMatches.has(group.id)
+              : expandedGroups.has(group.id);
+            const Icon =
+              group.icon === 'folder' && expanded
+                ? FolderOpen
+                : (icons[group.icon as keyof typeof icons] ?? Folder);
+            const addLabel = t('knowledge.newInGroup', { name: group.name });
+            const branch = byGroup.get(group.id);
+            const articlePage = searching ? undefined : groupArticles.get(group.id);
+            const childrenId = `knowledge-group-articles-${group.id}`;
+            return (
+              <li key={group.id}>
+                <div
                   className={cn(
-                    'p-1.5 rounded border transition-colors',
-                    editIcon === key
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border text-muted-foreground hover:border-primary/50'
+                    'group/folder flex min-w-0 items-center gap-0.5 rounded-md pr-1',
+                    expanded && 'bg-muted/55'
                   )}
-                  onClick={() => setEditIcon(key)}
                 >
-                  <IconComp className="w-3 h-3" />
-                </button>
-              ))}
-            </div>
-
-            {/* Color selector */}
-            <p className="text-[10px] text-muted-foreground mb-1">{t('knowledge.groupColor')}</p>
-            <div className="flex flex-wrap gap-1.5 mb-4">
-              {COLOR_OPTIONS.map((color) => (
-                <button
-                  key={color || 'none'}
-                  type="button"
-                  title={color || t('knowledge.colorDefault')}
-                  className={cn(
-                    'w-5 h-5 rounded-full border-2 transition-transform hover:scale-110',
-                    editColor === color ? 'border-foreground scale-110' : 'border-transparent'
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-w-0 flex-1 justify-start px-2 font-medium"
+                    title={group.name}
+                    aria-expanded={expanded}
+                    aria-controls={childrenId}
+                    onClick={() => {
+                      if (!searching) onToggleGroup(group.id);
+                      else
+                        setClosedMatches((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(group.id)) next.delete(group.id);
+                          else next.add(group.id);
+                          return next;
+                        });
+                    }}
+                  >
+                    <Icon aria-hidden="true" style={{ color: group.color || undefined }} />
+                    <span className="truncate">{group.name}</span>
+                  </Button>
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        className={folderAction}
+                        aria-label={t('knowledge.groupOptions', { name: group.name })}
+                      >
+                        <MoreHorizontal aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        className="gap-2 text-xs"
+                        onSelect={() => {
+                          setError('');
+                          setForm({
+                            id: group.id,
+                            name: group.name,
+                            icon: group.icon,
+                            color: group.color ?? '',
+                          });
+                        }}
+                      >
+                        <Pencil aria-hidden="true" className="size-3.5 shrink-0" />
+                        {t('knowledge.editGroup')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="gap-2 text-xs text-destructive"
+                        onSelect={() => {
+                          setError('');
+                          setDeleting(group);
+                        }}
+                      >
+                        <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
+                        {t('knowledge.deleteGroup')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className={folderAction}
+                    aria-label={addLabel}
+                    title={addLabel}
+                    onClick={() => onAddDocument(group)}
+                  >
+                    <Plus aria-hidden="true" />
+                  </Button>
+                </div>
+                <div id={childrenId} hidden={!expanded}>
+                  {expanded && (
+                    <ul className="ml-6 space-y-0.5 py-1">
+                      {branch?.map(renderArticle)}
+                      {!searching &&
+                        (!articlePage || (!articlePage.loaded && !articlePage.failed)) && (
+                          <li role="status" className="px-2 py-1 text-xs text-muted-foreground">
+                            {t('knowledge.loading')}
+                          </li>
+                        )}
+                      {articlePage?.loaded && !articlePage.failed && !branch && (
+                        <li className="px-2 py-1 text-xs text-muted-foreground">
+                          {t('knowledge.noItems')}
+                        </li>
+                      )}
+                      {articlePage?.failed && (
+                        <li role="status" className="px-2 py-1 text-xs text-destructive">
+                          {t('knowledge.listLoadFailed')}
+                        </li>
+                      )}
+                      {(articlePage?.has_more || articlePage?.failed) && (
+                        <li>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="w-full justify-start px-2 text-xs text-muted-foreground"
+                            aria-label={t(
+                              articlePage.failed ? 'knowledge.trashRetry' : 'knowledge.moreArticles'
+                            )}
+                            disabled={articlePage.pending}
+                            onClick={() => onMoreArticles(group.id)}
+                          >
+                            {t(
+                              articlePage.pending
+                                ? 'knowledge.loading'
+                                : articlePage.failed
+                                  ? 'knowledge.trashRetry'
+                                  : 'knowledge.moreArticles'
+                            )}
+                          </Button>
+                        </li>
+                      )}
+                    </ul>
                   )}
-                  style={{
-                    backgroundColor: color || 'var(--muted-foreground)',
-                    opacity: color ? 1 : 0.3,
-                  }}
-                  onClick={() => setEditColor(color)}
-                />
-              ))}
-            </div>
-
-            <div className="flex gap-2 justify-end">
-              <button
-                type="button"
-                className="px-3 py-1.5 text-xs rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-accent"
-                onClick={() => setEditingGroup(null)}
-              >
-                {t('actions.cancel')}
-              </button>
-              <button
-                type="button"
-                className="px-3 py-1.5 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
-                onClick={handleSaveEdit}
-              >
-                {t('actions.save')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {rootPage?.failed && (
+          <p role="status" className="px-2 py-1 text-xs text-destructive">
+            {t(searching ? 'knowledge.searchLoadFailed' : 'knowledge.listLoadFailed')}
+          </p>
+        )}
+        {(rootPage?.has_more || rootPage?.failed) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mt-1 w-full justify-start px-2 text-xs text-muted-foreground"
+            aria-label={t(
+              rootPage.failed
+                ? 'knowledge.trashRetry'
+                : searching
+                  ? 'knowledge.moreSearchResults'
+                  : 'knowledge.moreGroups'
+            )}
+            disabled={rootPage.pending}
+            onClick={searching ? (rootPage.failed ? onRetrySearch : onMoreSearch) : onMoreGroups}
+          >
+            {t(
+              rootPage.pending
+                ? 'knowledge.loading'
+                : rootPage.failed
+                  ? 'knowledge.trashRetry'
+                  : searching
+                    ? 'knowledge.moreSearchResults'
+                    : 'knowledge.moreGroups'
+            )}
+          </Button>
+        )}
+      </nav>
+      <div className="shrink-0 border-t border-border/50 p-2">
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start px-2 text-muted-foreground"
+        >
+          <Link to="/knowledge/trash">
+            <Trash2 aria-hidden="true" />
+            {t('knowledge.trash')}
+          </Link>
+        </Button>
+      </div>
+      <Dialog
+        open={!!form}
+        onOpenChange={(open) => {
+          if (!open && !busy) setForm(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t(form?.id ? 'knowledge.editGroup' : 'knowledge.newGroup')}</DialogTitle>
+            <DialogDescription>{t('knowledge.groupNamePlaceholder')}</DialogDescription>
+          </DialogHeader>
+          {form && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void confirm();
+              }}
+              className="space-y-3"
+            >
+              <Input
+                value={form.name}
+                aria-label={t('knowledge.groupNamePlaceholder')}
+                placeholder={t('knowledge.groupNamePlaceholder')}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+              />
+              {form.id && (
+                <>
+                  <div className="flex flex-wrap gap-1">
+                    {Object.entries(icons).map(([key, Icon]) => (
+                      <Button
+                        type="button"
+                        key={key}
+                        size="icon-sm"
+                        variant={form.icon === key ? 'secondary' : 'ghost'}
+                        aria-label={key}
+                        aria-pressed={form.icon === key}
+                        onClick={() => setForm({ ...form, icon: key })}
+                      >
+                        <Icon aria-hidden="true" />
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {colors.map((color) => (
+                      <Button
+                        type="button"
+                        key={color}
+                        size="icon-xs"
+                        variant="outline"
+                        style={color ? { background: color } : undefined}
+                        aria-label={color || t('knowledge.colorDefault')}
+                        aria-pressed={form.color === color}
+                        className={cn(form.color === color && 'ring-2 ring-ring')}
+                        onClick={() => setForm({ ...form, color })}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setForm(undefined)}
+                >
+                  {t('settings.cancel')}
+                </Button>
+                <Button type="submit" disabled={busy || !form.name.trim()}>
+                  {t('knowledge.save')}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!deleting}
+        onOpenChange={(open) => {
+          if (!open && !busy) setDeleting(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('knowledge.deleteGroup')}</DialogTitle>
+            <DialogDescription>
+              {deleting?.name} · {t('knowledge.onlyEmptyGroupsCanBeDeleted')}
+            </DialogDescription>
+          </DialogHeader>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setDeleting(undefined)}
+            >
+              {t('settings.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void confirm()}
+            >
+              {t('knowledge.delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
   );
 }
-
-export default KnowledgeSidebar;

@@ -315,7 +315,7 @@ body {
   }
 
   .app-titlebar-dot {
-    @apply h-2 w-2 rounded-full border border-black/10;
+    @apply flex h-3 w-3 items-center justify-center rounded-full border border-black/10;
   }
 
   .app-titlebar-dot-close {
@@ -644,36 +644,6 @@ body {
   --shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.2);
 }
 
-/* === BlockNote code block: fixed github-dark theme === */
-
-/* Use github-dark background for both light and dark modes
-   since tokens are always github-dark styled */
-.bn-block-content[data-content-type='codeBlock'] {
-  background-color: #24292e !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-}
-
-/* Pre element styling */
-.bn-block-content[data-content-type='codeBlock'] pre {
-  background-color: #24292e !important;
-  color: #e1e4e8 !important;
-}
-
-/* Ensure Shiki token spans inherit proper styling */
-.bn-block-content[data-content-type='codeBlock'] pre span {
-  background-color: transparent !important;
-}
-
-/* Language selector: adjust text colour */
-.bn-block-content[data-content-type='codeBlock'] > div > select {
-  color: #e1e4e8 !important;
-  background-color: transparent !important;
-}
-.bn-block-content[data-content-type='codeBlock'] > div > select > option {
-  color: hsl(var(--foreground));
-  background-color: hsl(var(--popover));
-}
-
-.block-note-editor .bn-editor {
-  height: 100%;
+.app-titlebar {
+  user-select: none;
 }

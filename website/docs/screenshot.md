@@ -2,186 +2,35 @@
 sidebar_position: 4
 ---
 
-# Screenshot Tool
+# Screenshots and screen recording
 
-The Clipboard Manager includes a powerful built-in screenshot tool that allows you to capture, annotate, and save screenshots with ease.
+Press **Cmd+Shift+S** on macOS or **Ctrl+Shift+S** on Windows and Linux, or use the screenshot item in the Clipo menu. The shortcut can be changed in Settings. The mode bar opens in **Screenshot** mode.
 
-## Quick Start
+## Screenshot
 
-1. **Trigger Screenshot**: Use your configured shortcut (check Settings) or select "Take Screenshot" from the menu
-2. **Select Area**: Click and drag to select the area you want to capture
-3. **Annotate** (optional): Use the toolbar to add shapes, arrows, text, or drawings
-4. **Save**: Press `Enter` or click the checkmark to save to clipboard
+- Drag to select an area, click a highlighted window to select it, or double-click before selecting to select the current display. You can drag a normal screenshot selection across displays.
+- Use the toolbar for shapes, arrows, freehand drawing, text, and numbered markers. Click a mark to select it. Drag it to move it, or use its handles when the mark supports resizing. Double-click existing text to edit it in place.
+- Press **Enter** to copy the selection, or use the toolbar to confirm with your chosen output preference or to save to a selected file. Press **Esc** to cancel.
 
-## Capturing Screenshots
+## Scrolling screenshot
 
-### Selection Methods
+1. Switch to **Scrolling screenshot** and select a scrollable area on a single display.
+2. Click **Start scrolling**. Move the pointer inside the selection to scroll down automatically. Move it outside or click **Stop scrolling** to pause. Click **Resume scrolling** to continue the same capture.
+3. Review the stitched image in the live preview. At the bottom, scrolling stops and the preview stays open. Click the checkmark to copy or the cross to cancel.
+4. If the first frames cannot be aligned, select a different area or press **Enter** to copy the current selection. If alignment is lost after some frames have been stitched, the preview retains the verified portion for confirmation.
 
-- **Click and Drag**: Click at one corner and drag to the opposite corner to select a rectangular area
-- **Double-Click**: Double-click anywhere to capture the entire screen
-- **Single Click (Small Area)**: If you click and release quickly (creating a very small selection), it will automatically expand to full screen
+## Screen recording
 
-### Adjusting the Selection
+If **Record screen** is offered, choose it and select an area on one display. Start recording from the selection toolbar, then stop from the recording controls. Review the recording before saving. Availability depends on the platform and its capture APIs.
 
-After creating a selection, you can:
+## macOS permissions
 
-- **Resize**: Drag the edges or corners of the selection box
-- **Move**: Click inside the selection and drag to reposition it (only works before adding annotations)
+Enable **Clipo** in **System Settings → Privacy & Security → Screen & System Audio Recording**. Restart Clipo if macOS requests it. Automatic scrolling also requires **Accessibility** permission so Clipo can send scroll events to the selected app.
 
-## Annotation Tools
+## Implementation and verification
 
-Once you've selected an area, a toolbar appears at the bottom with various annotation tools:
+Clipo freezes screens before showing the capture overlay. On macOS, it reuses prepared overlay windows, skips AppKit's appearance animation and keeps a native preview visible while the WebView presents its first frame. Dismissing a capture started in another app hands focus back to that app. Temporary frames are kept in the system temporary directory and cleared at the end of the capture.
 
-### Available Tools
+Automated checks cover frame readiness, overlay reuse, annotation editing, and scrolling stitch behavior. Run desktop acceptance checks on single and multiple displays, including a Retina display, a fullscreen source app, and repeated keyboard starts and cancellations. Check the first visible frame for flicker and confirm the original app regains focus. These compositor checks need an authorized desktop session.
 
-| Tool | Icon | Description | Customizable Options |
-|------|------|-------------|---------------------|
-| **Rectangle** | □ | Draw rectangular shapes | Color, Line Width |
-| **Ellipse** | ○ | Draw circular or elliptical shapes | Color, Line Width |
-| **Arrow** | → | Draw arrows to point at specific areas | Color, Line Width |
-| **Pen** | ✎ | Free-hand drawing | Color, Line Width |
-| **Text** | T | Add text annotations | Color, Font Size |
-
-### Customization Options
-
-For each tool, you can customize:
-
-- **Color**: Click the color picker to choose from preset colors (red, yellow, green, blue, purple, white, gray, black)
-- **Line Width**: Click the size picker to choose from 3 preset sizes (thin, medium, thick)
-- **Font Size** (Text tool only): Automatically adjusts based on the text content
-
-### Using Annotation Tools
-
-1. **Select a Tool**: Click on one of the tool buttons in the toolbar
-2. **Customize** (optional): Choose your preferred color and line width
-3. **Draw**: Click and drag on the screenshot to create your annotation
-4. **Deselect Tool**: Click the same tool button again to deselect it
-
-### Undo/Redo
-
-- **Undo**: Click the undo button (↶) or press `Ctrl+Z` / `Cmd+Z`
-- **Redo**: Click the redo button (↷) or press `Ctrl+Y` / `Cmd+Shift+Z`
-
-## Saving Screenshots
-
-You have multiple options for saving your screenshot:
-
-### Save to Clipboard
-
-- **Keyboard**: Press `Enter`
-- **Mouse**: Click the checkmark (✓) button in the toolbar
-
-The screenshot will be:
-1. Saved to your clipboard (ready to paste with `Ctrl+V` / `Cmd+V`)
-2. Added to your clipboard history
-3. Automatically saved to your captures folder
-
-### Download as File
-
-- Click the download (⬇) button in the toolbar
-- The screenshot will be saved to your default downloads folder with a timestamp filename
-
-### Cancel
-
-- **Keyboard**: Press `Esc`
-- **Mouse**: Click the X button in the toolbar
-
-## macOS Screen Recording Permission
-
-### Why is Permission Needed?
-
-On macOS 10.15 (Catalina) and later, Apple requires apps to explicitly request permission to record the screen. This is a privacy protection measure to prevent unauthorized screen capture.
-
-Without this permission, the screenshot tool can only capture:
-- ✅ Desktop background
-- ✅ The app's own windows
-- ❌ Other application windows (this is the problem!)
-
-### Granting Permission
-
-#### First-Time Setup
-
-When you first use the screenshot feature, macOS will automatically display a permission dialog:
-
-```
-"Clipboard Manager" would like to record your screen.
-
-This allows the app to capture screenshots of your entire screen,
-including other applications.
-
-[Deny]  [Allow]
-```
-
-1. Click **"Allow"**
-2. **Restart the application** (very important!)
-
-#### Manual Setup
-
-If the dialog doesn't appear or you accidentally denied permission:
-
-1. Open **System Settings** (or System Preferences on older macOS versions)
-2. Navigate to **Privacy & Security** > **Screen Recording**
-3. Look for **"Clipboard Manager"** in the list
-4. Check the checkbox next to it
-5. **Restart the application**
-
-### Troubleshooting
-
-#### Problem: Screenshots only show desktop background
-
-**Solution**: This means screen recording permission hasn't been granted. Follow the manual setup steps above.
-
-#### Problem: Permission dialog doesn't appear
-
-**Possible causes**:
-- The app is already in the Screen Recording list (check manually)
-- You're running in development mode (build a release version to test)
-- The app isn't properly signed (expected in development)
-
-**Solution**: Manually add the app in System Settings as described above.
-
-#### Problem: Permission granted but still not working
-
-**Solution**:
-1. Uncheck the app in Screen Recording settings
-2. Check it again
-3. Restart the app
-4. If still not working, restart your Mac
-
-## Keyboard Shortcuts
-
-| Action | Shortcut |
-|--------|----------|
-| Confirm/Save | `Enter` |
-| Cancel | `Esc` |
-| Undo | `Ctrl+Z` / `Cmd+Z` |
-| Redo | `Ctrl+Y` / `Cmd+Shift+Z` |
-
-## Tips and Tricks
-
-1. **Quick Full Screen**: Double-click anywhere to instantly capture the full screen
-2. **Precise Selection**: Hold `Shift` while dragging to create a perfect square selection (coming soon)
-3. **Color Consistency**: The tool remembers your last used color and line width
-4. **Multiple Annotations**: You can add as many annotations as you want before saving
-5. **Preview Before Save**: Take your time to review and annotate - nothing is saved until you press Enter
-
-## Technical Details
-
-- **Image Format**: Screenshots are saved as PNG files for maximum quality
-- **Storage Location**: 
-  - Temporary files: `~/.clipboard-manager/cache/screenshots/`
-  - Saved captures: `~/.clipboard-manager/captures/`
-- **Cleanup**: Temporary files are automatically cleaned up when you close the screenshot window
-- **Multi-Monitor Support**: The tool works seamlessly across multiple monitors
-
-## Known Limitations
-
-- **macOS Only**: Screen recording permission is only required on macOS
-- **Development Mode**: Permission dialogs may not work correctly in development mode (`cargo tauri dev`). Use `cargo tauri build` to test the release version.
-- **Wayland (Linux)**: Some Linux desktop environments using Wayland may have limited screenshot support
-
-## Related Documentation
-
-- [User Guide](./user-guide.md) - General usage instructions
-- [Installation](./installation.md) - How to install the app
-- [Development](./development.md) - Building from source
+For clipboard, knowledge and chat features, see the [User Guide](./user-guide.md).

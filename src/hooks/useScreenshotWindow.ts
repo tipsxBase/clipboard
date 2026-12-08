@@ -13,7 +13,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen, emit, type UnlistenFn } from '@tauri-apps/api/event';
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
+import { readFrozenPixels } from '@/lib/screenshot/frozenFrame';
 
 import type { CaptureResult, AppConfig } from '../types';
 import { useFabricCanvas, type DrawingToolType } from './useFabricCanvas';
@@ -194,60 +195,46 @@ export function useScreenshotWindow() {
   }, []);
 
   // ==================== Background Rendering ====================
-  const loadImage = useCallback((src: string): Promise<HTMLImageElement> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = src;
-    });
-  }, []);
-
   // Direct rendering using capture data (bypasses state dependency)
-  const renderBackgroundDirect = useCallback(
-    async (capture: CaptureResult) => {
-      const canvas = bgCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return;
+  const renderBackgroundDirect = useCallback(async (capture: CaptureResult) => {
+    const canvas = bgCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
 
-      const w = capture.width;
-      const h = capture.height;
+    const w = capture.width;
+    const h = capture.height;
 
-      canvas.width = w;
-      canvas.height = h;
+    canvas.width = w;
+    canvas.height = h;
 
-      // Calculate scale factor after canvas is sized
-      const rect = canvas.getBoundingClientRect();
-      scaleFactorRef.current = {
-        x: w / rect.width,
-        y: h / rect.height,
-      };
+    // Calculate scale factor after canvas is sized
+    const rect = canvas.getBoundingClientRect();
+    scaleFactorRef.current = {
+      x: w / rect.width,
+      y: h / rect.height,
+    };
 
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      try {
-        const img = await loadImage(convertFileSrc(capture.path));
-        ctx.drawImage(img, 0, 0, capture.width, capture.height);
-      } catch (e) {
-        console.error('Error loading screenshot:', capture.path, e);
+    try {
+      ctx.putImageData(await readFrozenPixels(capture), 0, 0);
+    } catch (e) {
+      console.error('Error loading screenshot:', capture.path, e);
+    }
+
+    // Setup mask canvas with initial mask overlay
+    if (maskCanvasRef.current) {
+      maskCanvasRef.current.width = w;
+      maskCanvasRef.current.height = h;
+      const maskCtx = maskCanvasRef.current.getContext('2d');
+      if (maskCtx) {
+        // Draw initial semi-transparent overlay
+        maskCtx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        maskCtx.fillRect(0, 0, w, h);
       }
-
-      // Setup mask canvas with initial mask overlay
-      if (maskCanvasRef.current) {
-        maskCanvasRef.current.width = w;
-        maskCanvasRef.current.height = h;
-        const maskCtx = maskCanvasRef.current.getContext('2d');
-        if (maskCtx) {
-          // Draw initial semi-transparent overlay
-          maskCtx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-          maskCtx.fillRect(0, 0, w, h);
-        }
-      }
-    },
-    [loadImage]
-  );
+    }
+  }, []);
 
   // ==================== Mask Rendering ====================
   const renderMask = useCallback((sel: SelectionRect | null) => {

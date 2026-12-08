@@ -1,15 +1,36 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import MainWindow from './features/main/pages/MainWindow';
-import PopupWindow from './features/popup/pages/PopupWindow';
-import ScreenshotWindow from './features/screenshot/pages/ScreenshotWindow';
-import { ResizeHandles } from './features/main/components/ResizeHandles';
+import { mainWindowFrame } from '@/lib/mainWindowFrame';
 
-type WindowType = 'main' | 'popup' | 'screenshot' | null;
+const MainWindow = lazy(() => import('./components/MainWindow'));
+const PopupWindow = lazy(() => import('./features/popup/pages/PopupWindow'));
+const ScrollingCaptureControls = lazy(() =>
+  import('./features/screenshot/components/ScrollingCaptureControls').then((module) => ({
+    default: module.ScrollingCaptureControls,
+  }))
+);
+const RecordingControls = lazy(() => import('./features/screenshot/components/RecordingControls'));
+const RecordingPreview = lazy(() => import('./features/screenshot/components/RecordingPreview'));
+const ScreenshotWindow = lazy(() => import('./features/screenshot/pages/ScreenshotWindow'));
+const ResizeHandles = lazy(() =>
+  import('./components/ResizeHandles').then((module) => ({ default: module.ResizeHandles }))
+);
+
+type WindowType =
+  | 'main'
+  | 'popup'
+  | 'screenshot'
+  | 'recording-controls'
+  | 'recording-preview'
+  | 'scrolling-controls'
+  | 'scrolling-actions'
+  | 'scrolling-edge'
+  | null;
 
 export default function App() {
   const [windowType, setWindowType] = useState<WindowType>(null);
+  const hasNativeMainWindowFrame = mainWindowFrame() !== 'custom';
 
   useEffect(() => {
     const detectWindow = async () => {
@@ -21,6 +42,19 @@ export default function App() {
           setWindowType('main');
         } else if (label === 'popup') {
           setWindowType('popup');
+        } else if (label === 'screenshot-recording-preview') {
+          setWindowType('recording-preview');
+        } else if (label === 'screenshot-recording-controls') {
+          setWindowType('recording-controls');
+        } else if (label === 'screenshot-scroll-controls') {
+          setWindowType('scrolling-controls');
+        } else if (label === 'screenshot-scroll-actions') {
+          setWindowType('scrolling-actions');
+        } else if (
+          label.startsWith('screenshot-scroll-edge-') ||
+          label.startsWith('screenshot-recording-edge-')
+        ) {
+          setWindowType('scrolling-edge');
         } else if (label.startsWith('screenshot')) {
           setWindowType('screenshot');
         } else {
@@ -50,6 +84,16 @@ export default function App() {
         return <PopupWindow />;
       case 'screenshot':
         return <ScreenshotWindow />;
+      case 'recording-preview':
+        return <RecordingPreview />;
+      case 'recording-controls':
+        return <RecordingControls />;
+      case 'scrolling-controls':
+        return <ScrollingCaptureControls />;
+      case 'scrolling-actions':
+        return <ScrollingCaptureControls actionsOnly />;
+      case 'scrolling-edge':
+        return <div className="h-screen w-screen bg-blue-500" aria-hidden />;
       default:
         return <MainWindow />;
     }
@@ -57,8 +101,10 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      {renderWindow()}
-      {windowType === 'main' && <ResizeHandles />}
+      <Suspense fallback={null}>
+        {renderWindow()}
+        {windowType === 'main' && !hasNativeMainWindowFrame && <ResizeHandles />}
+      </Suspense>
     </TooltipProvider>
   );
 }

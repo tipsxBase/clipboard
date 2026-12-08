@@ -34,7 +34,7 @@ export interface ItemEditorDialogProps {
     note?: string;
     id?: number;
     html_content?: string;
-  }) => void;
+  }) => Promise<void>;
   onClose: () => void;
 }
 
@@ -46,7 +46,8 @@ export function ItemEditorDialog({
   onClose,
 }: ItemEditorDialogProps) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<'add' | 'edit'>('add');
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [content, setContent] = useState('');
   const [note, setNote] = useState('');
   const [selectedType, setSelectedType] = useState('text');
@@ -55,8 +56,8 @@ export function ItemEditorDialog({
 
   useEffect(() => {
     if (open) {
+      setSaveFailed(false);
       if (item) {
-        setMode('edit');
         setContent(item.content);
         setNote(item.note || '');
         setSelectedType(item.data_type || 'text');
@@ -73,7 +74,6 @@ export function ItemEditorDialog({
           setIsRichTextMode(false);
         }
       } else {
-        setMode('add');
         setContent('');
         setNote('');
         setSelectedType('text');
@@ -87,7 +87,8 @@ export function ItemEditorDialog({
     setContent(target.innerText);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     let finalContent = content;
     let finalHtml: string | undefined = undefined;
 
@@ -103,30 +104,35 @@ export function ItemEditorDialog({
 
     if (!noteOnly && !finalContent.trim()) return;
 
-    onSave({
-      content: finalContent,
-      dataType: selectedType,
-      note: note,
-      id: item?.id,
-      html_content: finalHtml,
-    });
-    onClose();
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await onSave({
+        content: finalContent,
+        dataType: selectedType,
+        note,
+        id: item?.id,
+        html_content: finalHtml,
+      });
+      onClose();
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open={open} onOpenChange={(v) => !v && !saving && onClose()}>
       <DialogContent
+        showCloseButton={!saving}
         className={`flex flex-col bg-card text-card-foreground ${
           noteOnly ? 'h-auto w-[80vw] max-w-[400px]' : 'h-[80vh] w-[80vw] max-w-[800px]'
         }`}
       >
         <DialogHeader>
           <DialogTitle>
-            {noteOnly
-              ? t('actions.editNote')
-              : mode === 'edit'
-                ? t('actions.edit')
-                : t('actions.addItem')}
+            {noteOnly ? t('actions.editNote') : item ? t('actions.edit') : t('actions.newSnippet')}
           </DialogTitle>
         </DialogHeader>
 
@@ -136,7 +142,7 @@ export function ItemEditorDialog({
           }`}
         >
           {/* Type Selector */}
-          {!noteOnly && (
+          {!noteOnly && item && (
             <div className="flex items-center gap-2">
               <Label>{t('editor.type')}</Label>
               <Select value={selectedType} onValueChange={setSelectedType}>
@@ -188,11 +194,19 @@ export function ItemEditorDialog({
           )}
         </div>
 
+        {saveFailed && (
+          <p role="alert" className="text-sm text-destructive">
+            {t('collections.updateFailed')}
+          </p>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             {t('settings.cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={!noteOnly && !content.trim()}>
+          <Button
+            onClick={() => void handleSave()}
+            disabled={saving || (!noteOnly && !content.trim())}
+          >
             {t('settings.save')}
           </Button>
         </DialogFooter>

@@ -1,28 +1,27 @@
-import { useState, useCallback, useRef, useMemo } from 'react';
+import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import type {
-  KnowledgeBacklink,
-  KnowledgeGroup,
-  KnowledgeItem,
-  KnowledgeSearchResult,
-} from '@/types';
-
-export type KnowledgeGroupFilter = 'all' | 'ungrouped' | 'archived' | { groupId: number };
+import { listen } from '@tauri-apps/api/event';
+import type { KnowledgeBacklink, KnowledgeEntry, KnowledgeGroup, KnowledgeItem } from '@/types';
+import { useKnowledgePages, type PageState } from './useKnowledgePages';
 
 export interface UseKnowledgeReturn {
   groups: KnowledgeGroup[];
-  items: KnowledgeItem[];
+  groupsPage: PageState<KnowledgeGroup> | undefined;
+  groupArticles: ReadonlyMap<number, PageState<KnowledgeEntry>>;
+  allGroups: KnowledgeGroup[] | null;
+  allTags: string[];
+  revision: number;
   selectedItem: KnowledgeItem | null;
-  groupFilter: KnowledgeGroupFilter;
-  searchQuery: string;
-  isLoading: boolean;
 
-  setGroupFilter: (filter: KnowledgeGroupFilter) => void;
-  setSearchQuery: (q: string) => void;
   setSelectedItem: (item: KnowledgeItem | null) => void;
+  openItem: (id: number, activeOnly?: boolean) => Promise<void>;
 
   loadGroups: () => Promise<void>;
-  loadItems: () => Promise<void>;
+  loadMoreGroups: () => Promise<void>;
+  loadGroupArticles: ReturnType<typeof useKnowledgePages>['loadGroupArticles'];
+  loadAllGroups: () => Promise<void>;
+  loadAllTags: () => Promise<void>;
+  revealGroup: (group: KnowledgeGroup) => void;
 
   createGroup: (name: string, icon?: string, color?: string) => Promise<KnowledgeGroup>;
   updateGroup: (id: number, name: string, icon?: string, color?: string) => Promise<void>;
@@ -32,7 +31,7 @@ export interface UseKnowledgeReturn {
     title: string;
     summary?: string;
     content?: string;
-    knowledge_group_id?: number;
+    knowledge_group_id: number;
     source_kind?: string;
     tags?: string[];
     source_clipboard_id?: number;
@@ -49,107 +48,140 @@ export interface UseKnowledgeReturn {
   }) => Promise<void>;
 
   archiveItem: (id: number) => Promise<void>;
+  renameItem: (id: number, title: string) => Promise<void>;
   restoreItem: (id: number) => Promise<void>;
   deleteItem: (id: number) => Promise<void>;
 
-  createFromClipboard: (clipboardItemId: number) => Promise<KnowledgeItem | null>;
+  createFromClipboard: (clipboardItemId: number, groupId: number) => Promise<KnowledgeItem | null>;
 
-  searchKnowledge: (
-    query: string,
-    groupId?: number,
-    limit?: number
-  ) => Promise<KnowledgeSearchResult[]>;
   getBacklinks: (itemId: number) => Promise<KnowledgeBacklink[]>;
-  getAllTags: () => string[];
 }
 
 export function useKnowledge(): UseKnowledgeReturn {
-  const [groups, setGroups] = useState<KnowledgeGroup[]>([]);
-  const [items, setItems] = useState<KnowledgeItem[]>([]);
+  const {
+    groupsPage,
+    groupArticles,
+    loadGroups,
+    loadGroupArticles,
+    refreshGroupArticles,
+    dropGroup,
+  } = useKnowledgePages();
+  const [revealedGroups, setRevealedGroups] = useState<KnowledgeGroup[]>([]);
+  const [allGroups, setAllGroups] = useState<KnowledgeGroup[] | null>(null);
+  const [allTags, setAllTags] = useState<string[]>([]);
+  const [revision, setRevision] = useState(0);
+  const groupChoicesRequested = useRef(false);
+  const tagsRequested = useRef(false);
+  const groups = useMemo(() => {
+    const paged = groupsPage?.items ?? [];
+    const ids = new Set(paged.map((group) => group.id));
+    return [...paged, ...revealedGroups.filter((group) => !ids.has(group.id))];
+  }, [groupsPage, revealedGroups]);
   const [selectedItem, setSelectedItem] = useState<KnowledgeItem | null>(null);
-  const [groupFilter, setGroupFilter] = useState<KnowledgeGroupFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const pendingUpdates = useRef(new Map<number, Promise<KnowledgeItem>>());
+  const changingMetadata = useRef(new Set<number>());
+  const selectionRequest = useRef(0);
+  const requestedArticle = useRef<number | undefined>(undefined);
 
-  const searchQueryRef = useRef(searchQuery);
-  const groupFilterRef = useRef(groupFilter);
-  searchQueryRef.current = searchQuery;
-  groupFilterRef.current = groupFilter;
+  const selectItem = useCallback((item: KnowledgeItem | null) => {
+    const request = ++selectionRequest.current;
+    requestedArticle.current = item?.id;
+    const pending = item && pendingUpdates.current.get(item.id);
+    if (!pending) {
+      setSelectedItem(item);
+      return;
+    }
+    // Reopening a note mid-save must not mount the stale list snapshot.
+    const selectIfRequested = (latest: KnowledgeItem | null) => {
+      if (request === selectionRequest.current) setSelectedItem(latest);
+    };
+    void pending.then(selectIfRequested, () => selectIfRequested(item));
+  }, []);
 
-  const loadGroups = useCallback(async () => {
+  const openItem = useCallback(async (id: number, activeOnly = false) => {
+    const request = ++selectionRequest.current;
+    requestedArticle.current = id;
+    const item = await (pendingUpdates.current.get(id) ??
+      invoke<KnowledgeItem | null>('get_knowledge_item', { id }));
+    if (activeOnly && (!item || item.status !== 'active')) throw new Error('Article unavailable');
+    if (request === selectionRequest.current && item) setSelectedItem(item);
+  }, []);
+
+  const forgetArticle = useCallback((id: number) => {
+    if (requestedArticle.current === id) {
+      requestedArticle.current = undefined;
+      ++selectionRequest.current;
+    }
+    setSelectedItem((selected) => (selected?.id === id ? null : selected));
+  }, []);
+
+  const revealGroup = useCallback((group: KnowledgeGroup) => {
+    setRevealedGroups((previous) =>
+      previous.some(({ id }) => id === group.id)
+        ? previous.map((entry) => (entry.id === group.id ? group : entry))
+        : [...previous, group]
+    );
+  }, []);
+
+  const loadMoreGroups = useCallback(
+    () => loadGroups(groupsPage?.failed ? 'refresh' : 'more'),
+    [groupsPage?.failed, loadGroups]
+  );
+  const loadAllGroups = useCallback(async () => {
+    groupChoicesRequested.current = true;
     try {
-      const g = await invoke<KnowledgeGroup[]>('get_knowledge_groups');
-      setGroups(g);
+      setAllGroups(await invoke<KnowledgeGroup[]>('get_knowledge_groups'));
     } catch (e) {
-      console.error('Failed to load knowledge groups:', e);
+      console.error('Failed to load knowledge group choices:', e);
     }
   }, []);
 
+  const loadAllTags = useCallback(async () => {
+    tagsRequested.current = true;
+    try {
+      setAllTags(await invoke<string[]>('list_knowledge_tags'));
+    } catch (e) {
+      console.error('Failed to load knowledge tags:', e);
+    }
+  }, []);
   const loadItems = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const filter = groupFilterRef.current;
-      const query = searchQueryRef.current || undefined;
+    setRevision((value) => value + 1);
+    await Promise.all([refreshGroupArticles(), tagsRequested.current ? loadAllTags() : undefined]);
+  }, [refreshGroupArticles, loadAllTags]);
+  const refreshGroups = useCallback(async () => {
+    setRevision((value) => value + 1);
+    await Promise.all([
+      loadGroups('refresh'),
+      groupChoicesRequested.current ? loadAllGroups() : undefined,
+    ]);
+  }, [loadGroups, loadAllGroups]);
 
-      let includeUngrouped = false;
-
-      if (filter === 'all') {
-        // List active items across all groups
-        const result = await invoke<KnowledgeItem[]>('list_knowledge_items', {
-          query,
-          knowledgeGroupId: null,
-          includeUngrouped: true,
-        });
-        setItems(result.filter((i) => i.status === 'active'));
-        return;
-      }
-
-      if (filter === 'ungrouped') {
-        includeUngrouped = true;
-        const result = await invoke<KnowledgeItem[]>('list_knowledge_items', {
-          query,
-          knowledgeGroupId: null,
-          includeUngrouped: true,
-        });
-        setItems(result.filter((i) => i.status === 'active' && !i.knowledge_group_id));
-        return;
-      }
-
-      if (filter === 'archived') {
-        const result = await invoke<KnowledgeItem[]>('list_knowledge_items', {
-          query,
-          knowledgeGroupId: null,
-          includeUngrouped: true,
-        });
-        setItems(result.filter((i) => i.status === 'archived'));
-        return;
-      }
-
-      // Group filter
-      const groupId = (filter as { groupId: number }).groupId;
-      const result = await invoke<KnowledgeItem[]>('list_knowledge_items', {
-        query,
-        knowledgeGroupId: groupId,
-        includeUngrouped,
+  useEffect(() => {
+    const unlisten = listen('knowledge-chat-note-changed', () => {
+      void loadItems();
+    }).catch((error) => {
+      console.error('Failed to listen for knowledge changes:', error);
+    });
+    return () => {
+      void unlisten.then((cleanup) => {
+        if (typeof cleanup === 'function') cleanup();
       });
-      setItems(result.filter((i) => i.status === 'active'));
-    } catch (e) {
-      console.error('Failed to load knowledge items:', e);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    };
+  }, [loadItems]);
 
-  const handleSetGroupFilter = useCallback((filter: KnowledgeGroupFilter) => {
-    groupFilterRef.current = filter;
-    setGroupFilter(filter);
-    setSelectedItem(null);
-  }, []);
-
-  const handleSetSearchQuery = useCallback((q: string) => {
-    searchQueryRef.current = q;
-    setSearchQuery(q);
-  }, []);
+  useEffect(() => {
+    const unlisten = listen<number[]>('knowledge-trash-expired', ({ payload }) => {
+      for (const id of payload) forgetArticle(id);
+      void loadItems();
+    }).catch((error) => {
+      console.error('Failed to listen for trash expiration:', error);
+    });
+    return () => {
+      void unlisten.then((cleanup) => {
+        if (typeof cleanup === 'function') cleanup();
+      });
+    };
+  }, [forgetArticle, loadItems]);
 
   const createGroup = useCallback(
     async (name: string, icon?: string, color?: string): Promise<KnowledgeGroup> => {
@@ -158,27 +190,36 @@ export function useKnowledge(): UseKnowledgeReturn {
         icon: icon ?? 'folder',
         color: color ?? '',
       });
-      await loadGroups();
+      await refreshGroups();
+      revealGroup(group);
       return group;
     },
-    [loadGroups]
+    [refreshGroups, revealGroup]
   );
 
   const updateGroup = useCallback(
     async (id: number, name: string, icon?: string, color?: string) => {
       await invoke('update_knowledge_group', { id, name, icon, color });
-      await loadGroups();
+      setRevealedGroups((previous) =>
+        previous.map((group) =>
+          group.id === id
+            ? { ...group, name, icon: icon ?? group.icon, color: color ?? group.color }
+            : group
+        )
+      );
+      await refreshGroups();
     },
-    [loadGroups]
+    [refreshGroups]
   );
 
   const deleteGroup = useCallback(
     async (id: number) => {
       await invoke('delete_knowledge_group', { id });
-      await loadGroups();
-      await loadItems();
+      dropGroup(id);
+      setRevealedGroups((previous) => previous.filter((group) => group.id !== id));
+      await refreshGroups();
     },
-    [loadGroups, loadItems]
+    [refreshGroups, dropGroup]
   );
 
   const createItem = useCallback(
@@ -186,7 +227,7 @@ export function useKnowledge(): UseKnowledgeReturn {
       title: string;
       summary?: string;
       content?: string;
-      knowledge_group_id?: number;
+      knowledge_group_id: number;
       source_kind?: string;
       tags?: string[];
       source_clipboard_id?: number;
@@ -195,7 +236,7 @@ export function useKnowledge(): UseKnowledgeReturn {
         title: params.title,
         summary: params.summary ?? '',
         content: params.content ?? '',
-        knowledgeGroupId: params.knowledge_group_id ?? null,
+        knowledgeGroupId: params.knowledge_group_id,
         sourceKind: params.source_kind ?? 'manual',
         tags: params.tags ?? [],
         sourceClipboardId: params.source_clipboard_id ?? null,
@@ -216,7 +257,8 @@ export function useKnowledge(): UseKnowledgeReturn {
       status?: string;
       tags?: string[];
     }) => {
-      await invoke('update_knowledge_item', {
+      if (changingMetadata.current.has(params.id)) throw new Error('Article operation in progress');
+      const pending = invoke<KnowledgeItem | null>('update_knowledge_item', {
         id: params.id,
         title: params.title,
         summary: params.summary ?? '',
@@ -225,66 +267,77 @@ export function useKnowledge(): UseKnowledgeReturn {
         sourceKind: 'manual',
         status: params.status ?? 'active',
         tags: params.tags ?? [],
+      }).then((updated) => {
+        if (!updated) throw new Error('Knowledge item no longer exists');
+        return updated;
       });
-      // Refresh selected item
-      const updated = await invoke<KnowledgeItem | null>('get_knowledge_item', { id: params.id });
-      if (updated) setSelectedItem(updated);
-      await loadItems();
+      pendingUpdates.current.set(params.id, pending);
+      try {
+        const updated = await pending;
+        setSelectedItem((selected) => (selected?.id === params.id ? updated : selected));
+        await loadItems();
+      } finally {
+        if (pendingUpdates.current.get(params.id) === pending) {
+          pendingUpdates.current.delete(params.id);
+        }
+      }
     },
     [loadItems]
   );
 
-  const archiveItem = useCallback(
-    async (id: number) => {
-      const current = await invoke<KnowledgeItem | null>('get_knowledge_item', { id });
-      if (!current) return;
-      await invoke('update_knowledge_item', {
-        id,
-        title: current.title,
-        summary: current.summary,
-        content: current.content,
-        knowledgeGroupId: current.knowledge_group_id ?? null,
-        sourceKind: current.source_kind,
-        status: 'archived',
-        tags: current.tags ?? [],
-      });
-      setSelectedItem(null);
-      await loadItems();
+  const runArticleAction = useCallback(
+    async (id: number, action: () => Promise<void>) => {
+      if (changingMetadata.current.has(id)) throw new Error('Article operation in progress');
+      changingMetadata.current.add(id);
+      try {
+        await pendingUpdates.current.get(id);
+        await action();
+        await loadItems();
+      } finally {
+        changingMetadata.current.delete(id);
+      }
     },
     [loadItems]
   );
 
-  const restoreItem = useCallback(
-    async (id: number) => {
-      const current = await invoke<KnowledgeItem | null>('get_knowledge_item', { id });
-      if (!current) return;
-      await invoke('update_knowledge_item', {
-        id,
-        title: current.title,
-        summary: current.summary,
-        content: current.content,
-        knowledgeGroupId: current.knowledge_group_id ?? null,
-        sourceKind: current.source_kind,
-        status: 'active',
-        tags: current.tags ?? [],
-      });
-      setSelectedItem(null);
-      await loadItems();
-    },
-    [loadItems]
+  const renameItem = useCallback(
+    (id: number, title: string) =>
+      runArticleAction(id, async () => {
+        const result = await invoke<Pick<KnowledgeItem, 'title' | 'updated_at'> | null>(
+          'rename_knowledge_item',
+          { id, title }
+        );
+        if (!result) throw new Error('Knowledge item no longer exists');
+        setSelectedItem((selected) =>
+          selected?.id === id ? { ...selected, ...result } : selected
+        );
+      }),
+    [runArticleAction]
   );
+
+  const setTrashed = useCallback(
+    (id: number, trashed: boolean) =>
+      runArticleAction(id, async () => {
+        const found = await invoke<boolean>('set_knowledge_item_trashed', { id, trashed });
+        if (!found) throw new Error('Knowledge item no longer exists');
+        forgetArticle(id);
+      }),
+    [runArticleAction, forgetArticle]
+  );
+  const archiveItem = useCallback((id: number) => setTrashed(id, true), [setTrashed]);
+  const restoreItem = useCallback((id: number) => setTrashed(id, false), [setTrashed]);
 
   const deleteItem = useCallback(
-    async (id: number) => {
-      await invoke('delete_knowledge_item', { id });
-      setSelectedItem(null);
-      await loadItems();
-    },
-    [loadItems]
+    (id: number) =>
+      runArticleAction(id, async () => {
+        await invoke('delete_knowledge_item', { id });
+        forgetArticle(id);
+      }),
+    [runArticleAction, forgetArticle]
   );
 
   const createFromClipboard = useCallback(
-    async (clipboardItemId: number): Promise<KnowledgeItem | null> => {
+    async (clipboardItemId: number, groupId: number): Promise<KnowledgeItem | null> => {
       try {
         const seed = await invoke<{
           title: string;
@@ -293,13 +346,13 @@ export function useKnowledge(): UseKnowledgeReturn {
           knowledge_group_id?: number;
         }>('prepare_knowledge_seed_from_history', {
           id: clipboardItemId,
-          knowledgeGroupId: null,
+          knowledgeGroupId: groupId,
         });
         const item = await invoke<KnowledgeItem>('create_knowledge_item', {
           title: seed.title,
           summary: '',
           content: seed.content,
-          knowledgeGroupId: seed.knowledge_group_id ?? null,
+          knowledgeGroupId: groupId,
           sourceKind: seed.source_kind,
           tags: [],
           sourceClipboardId: clipboardItemId,
@@ -314,23 +367,6 @@ export function useKnowledge(): UseKnowledgeReturn {
     [loadItems]
   );
 
-  const searchKnowledge = useCallback(
-    async (query: string, groupId?: number, limit?: number): Promise<KnowledgeSearchResult[]> => {
-      if (!query.trim()) return [];
-      try {
-        return await invoke<KnowledgeSearchResult[]>('search_knowledge', {
-          query,
-          knowledgeGroupId: groupId ?? null,
-          limit: limit ?? 20,
-        });
-      } catch (e) {
-        console.error('search_knowledge failed:', e);
-        return [];
-      }
-    },
-    []
-  );
-
   const getBacklinks = useCallback(async (itemId: number): Promise<KnowledgeBacklink[]> => {
     try {
       return await invoke<KnowledgeBacklink[]>('get_knowledge_backlinks', { itemId });
@@ -340,31 +376,24 @@ export function useKnowledge(): UseKnowledgeReturn {
     }
   }, []);
 
-  const getAllTags = useMemo(
-    () => (): string[] => {
-      const tagSet = new Set<string>();
-      items.forEach((item) => {
-        (item.tags ?? []).forEach((tag) => tagSet.add(tag));
-      });
-      return Array.from(tagSet).sort();
-    },
-    [items]
-  );
-
   return {
     groups,
-    items,
+    groupsPage,
+    groupArticles,
+    allGroups,
+    allTags,
+    revision,
     selectedItem,
-    groupFilter,
-    searchQuery,
-    isLoading,
 
-    setGroupFilter: handleSetGroupFilter,
-    setSearchQuery: handleSetSearchQuery,
-    setSelectedItem,
+    setSelectedItem: selectItem,
+    openItem,
 
     loadGroups,
-    loadItems,
+    loadMoreGroups,
+    loadGroupArticles,
+    loadAllGroups,
+    loadAllTags,
+    revealGroup,
 
     createGroup,
     updateGroup,
@@ -372,13 +401,12 @@ export function useKnowledge(): UseKnowledgeReturn {
 
     createItem,
     updateItem,
+    renameItem,
     archiveItem,
     restoreItem,
     deleteItem,
 
     createFromClipboard,
-    searchKnowledge,
     getBacklinks,
-    getAllTags,
   };
 }

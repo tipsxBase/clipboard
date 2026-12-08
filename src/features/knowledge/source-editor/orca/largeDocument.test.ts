@@ -1,0 +1,99 @@
+import { OrderedList, TaskList } from '@tiptap/extension-list';
+import { Lexer, Tokenizer } from 'marked';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createOrcaCodec } from './createOrcaExtensions';
+import { commitRichDraft } from './markdownCommit';
+import * as blockSource from './upstream/blockSource';
+
+afterEach(() => vi.restoreAllMocks());
+
+it('uses one lexer pass for a noncanonical note, even when React repeats admission', () => {
+  const lex = vi.spyOn(Lexer.prototype, 'lex');
+  const codec = createOrcaCodec();
+  const source = '#  标题\r\n\r\n原内容和 _格式_  \r\n';
+  const result = codec.admit(source);
+
+  expect(result.status).toBe('rich');
+  expect(codec.admit(source)).toEqual(result);
+  expect(lex.mock.calls.length).toBe(1);
+});
+
+it('does not invoke the full list parsers for ordinary blocks in a long document', () => {
+  const ordered = vi.spyOn(OrderedList.config.markdownTokenizer!, 'tokenize');
+  const task = vi.spyOn(TaskList.config.markdownTokenizer!, 'tokenize');
+  const source = Array.from(
+    { length: 500 },
+    (_, index) => `## 项目 ${index}\n\n详细说明 **范围**、进度和质量。`
+  ).join('\n\n');
+  const codec = createOrcaCodec();
+
+  expect(codec.admit(source).status).toBe('rich');
+  expect([ordered.mock.calls.length, task.mock.calls.length]).toEqual([0, 0]);
+});
+
+it('does not run block regexes that cannot match plain prose', () => {
+  const gates = (['html', 'blockquote', 'hr', 'table', 'lheading'] as const).map((rule) =>
+    vi.spyOn(Tokenizer.prototype, rule)
+  );
+  const source = '这里有 --- 和 |，但它们只是一段正文。\n\n没有任何块标记。';
+  const doc = createOrcaCodec().parse(source);
+
+  expect(doc.childCount).toBe(2);
+  expect(gates.map((rule) => rule.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+});
+
+it('still renders a nested Setext heading and saves edits without rewriting nearby syntax', () => {
+  const codec = createOrcaCodec();
+  const source =
+    '> 引用标题\r\n> ====\r\n>\r\n> 保留引用\r\n\r\n* * *\r\n\r\n' +
+    '名称 | 状态\r\n--- | :---:\r\n任务 | 待办\r\n\r\n_不改格式_  \r\n\r\n原正文\r\n';
+  const opened = codec.admit(source);
+  if (opened.status !== 'rich') throw new Error(opened.reason);
+  const doc = codec.parse(source);
+  expect(doc.child(0).firstChild?.type.name).toBe('heading');
+  expect(doc.child(1).type.name).toBe('horizontalRule');
+  expect(doc.child(2).type.name).toBe('table');
+  expect(
+    commitRichDraft(source, opened.canonical, opened.canonical.replace('原正文', '新正文'), codec)
+  ).toEqual({
+    status: 'committable',
+    markdown: source.replace('原正文', '新正文'),
+  });
+});
+
+it('keeps numbered lists and nested task lists intact', () => {
+  const source = '## 第 6 章\n\n3. 范围\n4. 进度\n\n检查清单\n\n- [x] 验收\n  - [ ] 复核';
+  const codec = createOrcaCodec();
+  const doc = codec.parse(source);
+  expect(doc.child(1).attrs.start).toBe(3);
+  const task = doc.child(3).firstChild!;
+  expect(task.attrs.checked).toBe(true);
+  expect(task.lastChild?.firstChild?.attrs.checked).toBe(false);
+});
+
+it('does not send the unrelated suffix after a numbered list to the list parser', () => {
+  const ordered = vi.spyOn(OrderedList.config.markdownTokenizer!, 'tokenize');
+  const source = '3. 范围\n4. 进度\n\n## 独立章节\n\n章节正文';
+  const doc = createOrcaCodec().parse(source);
+
+  expect(doc.firstChild?.type.name).toBe('orderedList');
+  expect(doc.lastChild?.textContent).toBe('章节正文');
+  expect(ordered.mock.calls.map(([input]) => input)).toEqual(['3. 范围\n4. 进度\n']);
+});
+
+it('opens formatted Markdown without proving every source block, but proves the bytes on save', () => {
+  const proof = vi.spyOn(blockSource, 'readBlockSource');
+  const codec = createOrcaCodec();
+  const source = '#  标题\r\n\r\n原内容\r\n\r\n_末段_  \r\n';
+  const admission = codec.admit(source);
+  if (admission.status !== 'rich') throw new Error(admission.reason);
+  expect(proof.mock.calls.length).toBe(0);
+  expect(admission).toMatchObject({ document: { type: 'doc' } });
+
+  const edited = admission.canonical.replace('原内容', '新内容');
+  expect(commitRichDraft(source, admission.canonical, edited, codec)).toEqual({
+    status: 'committable',
+    markdown: '#  标题\r\n\r\n新内容\r\n\r\n_末段_  \r\n',
+  });
+  expect(proof.mock.calls.length).toBeGreaterThan(0);
+});
