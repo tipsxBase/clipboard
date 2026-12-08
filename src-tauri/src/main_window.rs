@@ -18,6 +18,9 @@ pub fn is_login_launch(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> boo
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+const TRAFFIC_LIGHT_INSET_Y: f64 = 21.0;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn prepare_native_title_bar(
     config: &mut tauri::utils::config::Config,
     style: tauri::TitleBarStyle,
@@ -34,12 +37,63 @@ pub(super) fn prepare_native_title_bar(
         main.title_bar_style = style;
         main.hidden_title = style == tauri::TitleBarStyle::Overlay;
         if main.hidden_title {
-            // With the native buttons' title-bar geometry, a 21 pt Tao inset puts
-            // their center at 23 pt, matching the 46 px macOS control row in CSS.
-            main.traffic_light_position =
-                Some(tauri::utils::config::LogicalPosition { x: 16.0, y: 21.0 });
+            main.traffic_light_position = Some(tauri::utils::config::LogicalPosition {
+                x: 16.0,
+                y: TRAFFIC_LIGHT_INSET_Y,
+            });
         }
     }
+}
+
+#[tauri::command]
+pub(crate) async fn main_window_controls_center(window: tauri::WebviewWindow) -> Option<f64> {
+    if window.label() != "main" {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let native_window = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let _ = send.send(mac_controls_center(&native_window));
+            })
+            .ok()?;
+        receive.await.ok().flatten()
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn mac_controls_center(window: &tauri::WebviewWindow) -> Option<f64> {
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
+
+    // The Tauri window owns these AppKit views, which we only inspect on the main thread.
+    let window = unsafe { (window.ns_window().ok()? as *const NSWindow).as_ref()? };
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return None;
+    }
+    let button = window.standardWindowButton(NSWindowButton::CloseButton)?;
+    let container = unsafe { button.superview()?.superview()? };
+    let bounds = container.bounds();
+    let rect = button.convertRect_toView(button.bounds(), Some(&container));
+    let center = rect.origin.y + rect.size.height / 2.0 - bounds.origin.y;
+    let center_from_bottom = if container.isFlipped() {
+        bounds.size.height - center
+    } else {
+        center
+    };
+    traffic_light_center(button.frame().size.height, center_from_bottom)
+}
+
+#[cfg(target_os = "macos")]
+fn traffic_light_center(button_height: f64, center_from_bottom: f64) -> Option<f64> {
+    // Tao 0.34 anchors the title-bar container at the window top and gives it
+    // the height of the close button plus the configured inset. The button's
+    // position inside that container differs between AppKit SDKs.
+    let center = button_height + TRAFFIC_LIGHT_INSET_Y - center_from_bottom;
+    (button_height > 0.0 && (0.0..46.0).contains(&center)).then_some(center)
 }
 
 #[cfg(test)]
@@ -53,6 +107,17 @@ mod tests {
         assert!(!is_login_launch(["--flag1"]));
         assert!(!is_login_launch(["--flag2", "--flag1"]));
         assert!(!is_login_launch(["--flag1", "--flag2", "document.md"]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn titlebar_center_follows_appkit_geometry_for_both_sdk_layouts() {
+        use super::traffic_light_center;
+
+        // Geometry measured in a native AppKit window on macOS 26 with each linked SDK.
+        assert_eq!(traffic_light_center(16.0, 14.0), Some(23.0));
+        assert_eq!(traffic_light_center(14.0, 16.0), Some(19.0));
+        assert_eq!(traffic_light_center(0.0, 0.0), None);
     }
 
     #[cfg(target_os = "macos")]

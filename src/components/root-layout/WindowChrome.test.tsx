@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import { WindowChrome } from './WindowChrome';
 import { WorkspaceRail } from '../WorkspaceRail';
 
@@ -10,6 +11,7 @@ const nativeWindow = vi.hoisted(() => ({
   isMaximized: vi.fn(async () => false),
   onResized: vi.fn(async () => () => {}),
 }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => nativeWindow }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -22,6 +24,7 @@ beforeEach(() => {
   openSettings.mockClear();
   nativeWindow.isMaximized.mockClear();
   nativeWindow.onResized.mockClear();
+  vi.mocked(invoke).mockReset().mockResolvedValue(null);
   mount = document.createElement('div');
   document.body.append(mount);
   root = createRoot(mount);
@@ -122,13 +125,30 @@ it('does not query zoom state on macOS, where querying a frameless window can re
   const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
   try {
     await openShell();
-    expect(nativeWindow.onResized).not.toHaveBeenCalled();
     expect(nativeWindow.isMaximized).not.toHaveBeenCalled();
   } finally {
     userAgent.mockRestore();
   }
 });
 
+it.each([23, 19])(
+  'aligns macOS workspace buttons to the native center at %d pt',
+  async (center) => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    vi.mocked(invoke).mockResolvedValue(center);
+    try {
+      await openShell();
+      await act(async () => {
+        await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('main_window_controls_center'));
+      });
+      expect(
+        mount.querySelector('header')?.style.getPropertyValue('--workspace-native-control-center')
+      ).toBe(`${center}px`);
+    } finally {
+      userAgent.mockRestore();
+    }
+  }
+);
 
 it('opens Chat from the workspace rail and marks the active menu item', async () => {
   const router = await openShell();
@@ -137,4 +157,18 @@ it('opens Chat from the workspace rail and marks the active menu item', async ()
   await act(async () => chat?.click());
   expect(router.state.location.pathname).toBe('/chat');
   expect(chat?.getAttribute('aria-current')).toBe('page');
+});
+
+it('delegates macOS title-bar dragging and double clicks without marking buttons as drag regions', async () => {
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+  try {
+    await openShell();
+    const drag = () => mount.querySelector('.workspace-window-drag[data-tauri-drag-region]');
+    expect(drag()).not.toBeNull();
+    await act(async () => button('knowledge.collapseSidebar').click());
+    expect(drag()).not.toBeNull();
+    expect(mount.querySelector('button[data-tauri-drag-region]')).toBeNull();
+  } finally {
+    userAgent.mockRestore();
+  }
 });

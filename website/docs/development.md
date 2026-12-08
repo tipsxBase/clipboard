@@ -68,6 +68,8 @@ The build artifacts will be located in the `src-tauri/target/release/bundle/` di
 
 The GitHub Release workflow builds installers for macOS (Apple Silicon and Intel) and Windows. It generates the update manifest after all three builds succeed.
 
+On macOS, the workspace aligns its navigation controls with the native window buttons using AppKit geometry. Check this alignment in both `pnpm tauri dev` and a release built with the CI SDK. On macOS 26, different linked SDKs can produce different native button positions. Repeat the check after resizing and leaving fullscreen. Double-click the empty drag area in the workspace header to check maximize and restore, with the sidebar both expanded and collapsed.
+
 ## Directory Structure
 
 ```

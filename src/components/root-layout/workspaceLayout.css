@@ -5,7 +5,7 @@
 }
 
 .clipo-workspace[data-window-frame='mac-overlay'] {
-  /* Keep the 23 px midpoint aligned with the native controls in main_window.rs. */
+  /* 23 px is the fallback until the main window reports AppKit geometry. */
   --workspace-chrome-height: 46px;
 }
 
@@ -48,6 +48,14 @@
   max-width: 100%;
   padding-inline: 0.5rem;
   pointer-events: none;
+}
+
+.clipo-workspace[data-window-frame='mac-overlay'] .workspace-window-controls > :is(button, span) {
+  position: relative;
+  inset-block-start: calc(
+    var(--workspace-native-control-center, 23px) - var(--workspace-chrome-height) / 2
+  );
+  transition-property: background-color, color, border-color, box-shadow, opacity, translate;
 }
 
 .workspace-window-controls[data-sidebar='collapsed'] {

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useLocation, useNavigate, useNavigation, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -57,6 +58,7 @@ export function WindowChrome({
   const { t } = useTranslation();
   const frame = mainWindowFrame();
   const [maximized, setMaximized] = useState(false);
+  const [nativeCenter, setNativeCenter] = useState<number | null>(null);
   const navigate = useNavigate();
   const busy = useNavigation().state !== 'idle';
   const history = useHistoryDirections();
@@ -89,6 +91,34 @@ export function WindowChrome({
     };
   }, [frame]);
 
+  useEffect(() => {
+    if (frame !== 'mac-overlay') return;
+    const window = getCurrentWindow();
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sequence = 0;
+    const refresh = () => {
+      clearTimeout(timer);
+      const request = ++sequence;
+      timer = setTimeout(() => {
+        if (disposed) return;
+        invoke<number | null>('main_window_controls_center')
+          .then((center) => {
+            if (!disposed && request === sequence) setNativeCenter(center);
+          })
+          .catch(console.error);
+      }, 50);
+    };
+    refresh();
+    // Debounce geometry reads as AppKit completes a resize or fullscreen transition.
+    const subscription = window.onResized(refresh);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      void subscription.then((dispose) => dispose()).catch(console.error);
+    };
+  }, [frame]);
+
   const toggleMaximize = (): void => {
     void getCurrentWindow().toggleMaximize().catch(console.error);
   };
@@ -118,14 +148,7 @@ export function WindowChrome({
   const backLabel = t('actions.goBack');
   const forwardLabel = t('actions.goForward');
   const dragRegion = (
-    <div
-      aria-hidden="true"
-      className="workspace-window-drag"
-      onMouseDown={(event) => {
-        if (event.button === 0) void getCurrentWindow().startDragging().catch(console.error);
-      }}
-      onDoubleClick={frame === 'mac-overlay' ? undefined : toggleMaximize}
-    />
+    <div aria-hidden="true" className="workspace-window-drag" data-tauri-drag-region />
   );
 
   return (
@@ -133,6 +156,11 @@ export function WindowChrome({
       <header
         className="workspace-window-controls select-none text-muted-foreground"
         data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
+        style={
+          nativeCenter === null
+            ? undefined
+            : ({ '--workspace-native-control-center': `${nativeCenter}px` } as CSSProperties)
+        }
       >
         {/* AppKit draws the three window buttons over this space. */}
         {frame === 'mac-overlay' && <div aria-hidden="true" className="w-20 shrink-0" />}

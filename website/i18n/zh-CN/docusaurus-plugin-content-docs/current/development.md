@@ -62,6 +62,8 @@ pnpm tauri build
 
 GitHub Release 工作流构建 macOS（Apple Silicon 和 Intel）及 Windows 安装包。三项打包任务成功后生成自动更新清单。
 
+macOS 主窗口根据 AppKit 提供的原生按钮位置对齐工作台导航控件。验收时分别检查 `pnpm tauri dev` 和使用 CI SDK 构建的安装包。同一台 macOS 26 电脑上，用不同 SDK 链接的应用可能采用不同的原生按钮位置。调整窗口大小和退出全屏后也要复测。侧栏展开和收起时，分别双击工作台顶部的空白拖动区，确认窗口可以最大化和恢复。
+
 ## 目录结构
 
 ```

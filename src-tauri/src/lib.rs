@@ -438,6 +438,7 @@ pub fn run() {
             add_to_history,
             create_clipboard_snippet,
             delete_item,
+            main_window::main_window_controls_center,
             toggle_sensitive,
             toggle_pin,
             toggle_snippet,
