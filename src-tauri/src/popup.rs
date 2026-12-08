@@ -501,7 +501,7 @@ fn should_reposition_on_windows(
     let current_scale = current_monitor.scale_factor();
 
     let scale_changed = (current_scale - placement.monitor_scale).abs() > f64::EPSILON;
-    let monitor_changed = current_origin != placement.monitor_origin;
+    let monitor_changed = *current_origin != placement.monitor_origin;
 
     monitor_changed && scale_changed
 }

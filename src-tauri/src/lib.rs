@@ -37,7 +37,7 @@ use crate::file_manager::FileManager;
 use crate::main_window::{dismiss_main_window, is_login_launch, show_main_window, AUTOSTART_ARGS};
 use crate::models::{AppConfig, ClipboardItem};
 use crate::monitor::ClipboardMonitor;
-use crate::popup::{dismiss_clipboard_popup, prepare_popup_window, toggle_popup};
+use crate::popup::{dismiss_clipboard_popup, toggle_popup};
 use crate::state::AppState;
 use crate::storage_paths::StoragePaths;
 use crate::utils::write_to_clipboard;
@@ -113,7 +113,7 @@ pub fn run() {
                 popup::install_focus_tracking(app.handle());
                 app.set_activation_policy(tauri::ActivationPolicy::Regular);
                 if let Some(window) = app.get_webview_window("popup") {
-                    prepare_popup_window(&window);
+                    popup::prepare_popup_window(&window);
                 }
             }
 
