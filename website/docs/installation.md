@@ -23,10 +23,7 @@ Please visit our [GitHub Releases](https://github.com/tipsxBase/clipboard/releas
 
 ### Linux Users
 
-- **Download**: We provide `.deb` (Debian/Ubuntu) and `.AppImage` formats.
-- **Install**:
-  - `.deb`: Run `sudo dpkg -i clipboard_x.x.x_amd64.deb`
-  - `.AppImage`: Grant execution permission `chmod +x clipboard_x.x.x.AppImage` and run directly.
+New GitHub releases provide installers for macOS and Windows. To use Clipo on Linux, see the [development guide](./development.md#build--release) for building from source.
 
 ## Common Issues
 
@@ -82,4 +79,4 @@ This means the WebView2 Runtime is not installed on your system. Edge browser an
 
 ## Automatic Updates
 
-The application has built-in automatic update functionality. When a new version is released, the app will automatically detect it in the background and prompt you to update. Simply click confirm, and the app will automatically download and install the latest version.
+On macOS and Windows, Clipo can check for new releases that include an update for your platform and prompt you to install it.

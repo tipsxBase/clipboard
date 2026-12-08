@@ -60,6 +60,8 @@ pnpm tauri build
 
 构建产物将位于 `src-tauri/target/release/bundle/` 目录下。
 
+GitHub Release 工作流构建 macOS（Apple Silicon 和 Intel）及 Windows 安装包。三项打包任务成功后生成自动更新清单。
+
 ## 目录结构
 
 ```

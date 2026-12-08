@@ -23,10 +23,7 @@ Clipboard Manager 支持主流的桌面操作系统。请根据您的系统选�
 
 ### Linux 用户
 
-- **下载**: 我们提供 `.deb` (Debian/Ubuntu) 和 `.AppImage` 格式。
-- **安装**:
-  - `.deb`: 运行 `sudo dpkg -i clipboard_x.x.x_amd64.deb`
-  - `.AppImage`: 赋予执行权限 `chmod +x clipboard_x.x.x.AppImage` 后直接运行。
+新的 GitHub 版本提供 macOS 和 Windows 安装包。Linux 用户可参考[开发指南](./development.md)从源码构建。
 
 ## 常见问题
 
@@ -82,4 +79,4 @@ failed to create webview: WebView2 error: WindowsErrorError { code: HRESULT(0x80
 
 ## 自动更新
 
-应用内置了自动更新功能。当有新版本发布时，应用会在后台自动检测并提示您进行更新。您只需点击确认，应用将自动下载并安装最新版本。
+macOS 和 Windows 版 Clipo 可以检查适用于当前平台的更新，并提示安装。

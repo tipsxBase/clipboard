@@ -66,6 +66,8 @@ pnpm tauri build
 
 The build artifacts will be located in the `src-tauri/target/release/bundle/` directory.
 
+The GitHub Release workflow builds installers for macOS (Apple Silicon and Intel) and Windows. It generates the update manifest after all three builds succeed.
+
 ## Directory Structure
 
 ```
