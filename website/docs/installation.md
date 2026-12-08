@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Installation
 
-Clipboard Manager supports major desktop operating systems. Please choose the appropriate installation method for your system.
+Clipo supports major desktop operating systems. Please choose the appropriate installation method for your system.
 
 ## Download Installer
 
@@ -36,7 +36,7 @@ To resolve this:
 1. Open the **Terminal** app.
 2. Run the following command (ensure the path matches your installation location):
    ```bash
-   sudo xattr -cr /Applications/clipboard.app
+   sudo xattr -cr /Applications/Clipo.app
    ```
 3. Enter your system password if prompted.
 4. Try opening the app again.

@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # 安装指南
 
-Clipboard Manager 支持主流的桌面操作系统。请根据您的系统选择合适的安装方式。
+Clipo 支持主流的桌面操作系统。请根据您的系统选择合适的安装方式。
 
 ## 下载安装包
 
@@ -36,7 +36,7 @@ Clipboard Manager 支持主流的桌面操作系统。请根据您的系统选�
 1. 打开 **终端 (Terminal)** 应用。
 2. 运行以下命令（请确保路径与您的安装位置一致）：
    ```bash
-   sudo xattr -cr /Applications/clipboard.app
+   sudo xattr -cr /Applications/Clipo.app
    ```
 3. 输入您的系统密码（输入时不会显示）。
 4. 再次尝试打开应用。
