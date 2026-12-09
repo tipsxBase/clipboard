@@ -6,8 +6,10 @@ import { Outlet, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { WorkspaceRail } from '@/components/WorkspaceRail';
 import { PermissionDialog } from '@/components/PermissionDialog';
+import { UpdateDialog } from '@/components/UpdateDialog';
 import { SettingsDialog } from '@/features/clipboard/components/SettingsDialog';
 import { useSettings } from '@/hooks/useSettings';
+import { useUpdater } from '@/hooks/useUpdater';
 import { mainWindowFrame } from '@/lib/mainWindowFrame';
 import { WindowChrome } from './WindowChrome';
 import type { WorkspaceOutletContext } from './workspaceContext';
@@ -32,6 +34,7 @@ export function RootLayout() {
   const { t } = useTranslation();
 
   const settings = useSettings();
+  const updater = useUpdater();
   const { loadConfig, setupConfigListeners } = settings;
 
   const resizeKnowledgeSidebar = useCallback((delta: number) => {
@@ -121,10 +124,30 @@ export function RootLayout() {
       <main className="min-w-0 flex-1 overflow-hidden">
         <Outlet
           context={
-            { settings, sidebarCollapsed, resizeKnowledgeSidebar } satisfies WorkspaceOutletContext
+            {
+              settings,
+              sidebarCollapsed,
+              resizeKnowledgeSidebar,
+              updater,
+            } satisfies WorkspaceOutletContext
           }
         />
       </main>
+
+      <UpdateDialog
+        open={updater.showUpdateDialog}
+        updateInfo={updater.updateInfo}
+        downloadProgress={updater.downloadProgress}
+        downloadedBytes={updater.downloadedBytes}
+        totalBytes={updater.totalBytes}
+        isDownloading={updater.isDownloading}
+        isInstalling={updater.isInstalling}
+        updateError={updater.updateError}
+        isReadyToRestart={updater.isReadyToRestart}
+        onClose={updater.closeDialog}
+        onDownload={updater.downloadAndInstall}
+        onRestart={updater.restartApp}
+      />
 
       {screenshotError && (
         <div className="fixed bottom-5 left-1/2 z-[100] flex max-w-[min(680px,calc(100vw-32px))] -translate-x-1/2 items-start gap-3 rounded-lg bg-red-600 px-4 py-3 text-sm text-white shadow-2xl">

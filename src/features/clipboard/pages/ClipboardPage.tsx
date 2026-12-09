@@ -10,7 +10,6 @@ import { useChatSources } from '@/features/chat/useChatSources';
 import type { ClipboardItem } from '@/types';
 import { useClipboard } from '@/hooks/useClipboard';
 import type { WorkspaceOutletContext } from '@/components/root-layout/workspaceContext';
-import { useUpdater } from '@/hooks/useUpdater';
 import { useRules } from '@/hooks/useRules';
 import { useClipboardToKnowledgeStore } from '@/stores/clipboardToKnowledgeStore';
 import { ClipboardList } from '../components/ClipboardList';
@@ -40,8 +39,7 @@ export function ClipboardPage() {
 
   // 直接调用 hooks
   const clipboard = useClipboard();
-  const { settings, sidebarCollapsed } = useOutletContext<WorkspaceOutletContext>();
-  const updater = useUpdater();
+  const { settings, sidebarCollapsed, updater } = useOutletContext<WorkspaceOutletContext>();
   const rules = useRules();
 
   // 跨路由通信 store

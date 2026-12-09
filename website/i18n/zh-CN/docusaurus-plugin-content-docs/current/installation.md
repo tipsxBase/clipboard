@@ -80,3 +80,7 @@ failed to create webview: WebView2 error: WindowsErrorError { code: HRESULT(0x80
 ## 自动更新
 
 macOS 和 Windows 版 Clipo 可以检查适用于当前平台的更新，并提示安装。
+
+手动检查时，在 Clipo 的菜单栏或系统托盘菜单中点击版本号。发现新版本后，点击「立即下载」，安装完成后按提示点击「立即重启」。也可以点击剪贴板历史底部的更新标记，再次打开更新窗口。
+
+如果 Clipo 0.6.1 至 0.6.3 无法打开更新窗口，可以从 [GitHub Releases](https://github.com/tipsxBase/clipboard/releases) 下载适合当前系统的安装包，退出 Clipo 后覆盖安装。

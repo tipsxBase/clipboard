@@ -80,3 +80,7 @@ This means the WebView2 Runtime is not installed on your system. Edge browser an
 ## Automatic Updates
 
 On macOS and Windows, Clipo can check for new releases that include an update for your platform and prompt you to install it.
+
+To check manually, open Clipo's menu bar or system tray menu and click the version number. If an update is available, choose **Download Now** and then **Restart Now** when prompted. You can also reopen the update dialog from the update badge in the clipboard history footer.
+
+If the update dialog does not open in Clipo 0.6.1 through 0.6.3, download the installer for your platform from [GitHub Releases](https://github.com/tipsxBase/clipboard/releases), quit Clipo, and install it over the existing app.

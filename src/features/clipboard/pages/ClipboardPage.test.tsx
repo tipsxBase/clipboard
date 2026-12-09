@@ -5,6 +5,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClipboardPage } from './ClipboardPage';
+import { useUpdater } from '@/hooks/useUpdater';
 import type { Collection } from '@/types';
 
 vi.mock('@tauri-apps/api/core', async (actual) => ({
@@ -60,6 +61,7 @@ afterEach(async () => {
 
 async function openClipboard(entry = '/') {
   function Shell() {
+    const updater = useUpdater();
     const [sidebarCollapsed, setCollapsed] = useState(false);
     const [isPaused, setPaused] = useState(false);
     return (
@@ -69,6 +71,7 @@ async function openClipboard(entry = '/') {
         </button>
         <Outlet
           context={{
+            updater,
             sidebarCollapsed,
             settings: {
               config: { clear_pinned_on_clear: false, clear_collected_on_clear: true },

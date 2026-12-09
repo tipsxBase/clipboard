@@ -50,11 +50,6 @@ export function useUpdater() {
         listen<UpdateAvailablePayload>('update-available', (event) => {
           setUpdateInfo(event.payload);
           setShowUpdateDialog(true);
-          setIsDownloading(false);
-          setIsInstalling(false);
-          setDownloadProgress(0);
-          setUpdateError(null);
-          setIsReadyToRestart(false);
         }),
         listen<UpdateAvailablePayload>('update-detected', (event) => {
           setUpdateInfo(event.payload);
@@ -107,20 +102,11 @@ export function useUpdater() {
 
   const closeDialog = useCallback(() => {
     setShowUpdateDialog(false);
-    setDownloadProgress(0);
-    setDownloadedBytes(0);
-    setTotalBytes(0);
-    setIsDownloading(false);
-    setIsInstalling(false);
-    setUpdateError(null);
   }, []);
 
   const openUpdateDialog = useCallback(() => {
     if (updateInfo || isReadyToRestart) {
       setShowUpdateDialog(true);
-      setIsDownloading(false);
-      setIsInstalling(false);
-      setUpdateError(null);
     }
   }, [isReadyToRestart, updateInfo]);
 
@@ -141,6 +127,7 @@ export function useUpdater() {
   }, []);
 
   const restartApp = useCallback(async () => {
+    setUpdateError(null);
     try {
       await invoke('restart_app');
     } catch (error) {

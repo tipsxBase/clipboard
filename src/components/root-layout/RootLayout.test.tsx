@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type EventCallback } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RootLayout } from './index';
 import openCodeLicense from '../../../licenses/OpenCode-MIT.txt?raw';
@@ -17,7 +18,7 @@ vi.mock('@tauri-apps/api/core', async (original) => ({
   ...(await original<typeof import('@tauri-apps/api/core')>()),
   invoke: vi.fn(),
 }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ isMaximized: async () => false, onResized: async () => () => {} }),
 }));
@@ -31,6 +32,14 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let savedDays: number | undefined;
 let rejectWrite: boolean;
+const listeners = new Map<string, EventCallback<unknown>>();
+const emit = (event: string, payload?: unknown) =>
+  act(async () => listeners.get(event)?.({ event, id: 0, payload }));
+const updateDialog = () => document.querySelector('[role="alertdialog"]');
+const updateButton = (label: string) =>
+  [...(updateDialog()?.querySelectorAll('button') ?? [])].find(
+    (button) => button.textContent === label
+  )!;
 const field = () => document.querySelector<HTMLInputElement>('#knowledge-trash-retention-days')!;
 const saveButton = () =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
@@ -41,6 +50,11 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   savedDays = undefined;
   rejectWrite = false;
+  listeners.clear();
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    listeners.set(event, handler as EventCallback<unknown>);
+    return () => listeners.delete(event);
+  });
   vi.mocked(invoke)
     .mockReset()
     .mockImplementation(async (command, args) => {
@@ -86,6 +100,30 @@ const enterDays = (value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+
+it('opens the update dialog from the tray and keeps it open through retry and installation', async () => {
+  const release = { current_version: '0.6.1', version: '0.6.3' };
+  await emit('update-available', release);
+  expect(updateDialog()?.textContent).toContain('v0.6.3');
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('Download interrupted'));
+  await act(async () => updateButton('updater.downloadNow').click());
+  expect(updateDialog()?.textContent).toContain('Download interrupted');
+
+  await act(async () => updateButton('updater.retry').click());
+  await emit('update-progress', { percent: 50 });
+  await emit('update-available', release);
+  expect(updateDialog()?.textContent).toContain('50%');
+  await emit('update-installing');
+  expect(updateDialog()?.textContent).toContain('updater.installing');
+  await emit('update-installed');
+  expect(updateDialog()?.textContent).toContain('updater.readyToRestart');
+  await act(async () => updateButton('updater.restartNow').click());
+
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_and_install_update')
+  ).toHaveLength(2);
+  expect(invoke).toHaveBeenCalledWith('restart_app');
+});
 
 it('shows 30 days by default and sends the edited retention through Settings', async () => {
   await openSettings();
