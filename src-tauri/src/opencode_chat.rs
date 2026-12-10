@@ -1,9 +1,9 @@
 //! Connect the chat workspace to Clipo’s private OpenCode runtime.
 use crate::opencode_api::{
-    model_configuration, ChatEvent, InputDelivery, ModelConfiguration, QueuedInput, SessionApi,
-    SessionInput, ToolOutcome,
+    model_configuration, validate_attachments, ChatAttachment, ChatEvent, ChatQuestion, HistoryRevert, InputDelivery, ModelConfiguration, QueuedInput,
+    QuestionAnswer, SessionApi, SessionInput, ToolOutcome,
 };
-use crate::opencode_approval::{PendingWrites, WriteOperation};
+use crate::opencode_approval::{PendingWrites, WriteOperation, WritePreview};
 use crate::opencode_mcp::McpBridge;
 use crate::opencode_sidecar::{private_config, verify_private_policy, OpenCodeSidecar};
 use crate::state::AppState;
@@ -26,6 +26,9 @@ enum AgentStreamEvent {
     InboxQueued { input: QueuedInput },
     InboxRemoved { id: String, delivered: bool },
     InboxDeliveryChanged { id: String, delivery: InputDelivery },
+    QuestionAsked { question: ChatQuestion },
+    QuestionResolved { id: String },
+    QuestionSnapshot { questions: Vec<ChatQuestion> },
     TextDelta { text: String },
     ThinkingDelta { text: String },
     ToolUseStart { id: String, tool_name: String },
@@ -41,6 +44,9 @@ pub struct AgentStreamRequest {
     pub request_id: String,
     pub edit: Option<EditChatInput>,
     pub inbox_id: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
+    pub model: Option<crate::opencode_api::ChatModelSelection>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +61,16 @@ pub struct ChatControl {
     pending: PendingWrites,
     store: Arc<tokio::sync::Mutex<()>>,
     inbox: Arc<tokio::sync::Mutex<()>>,
+    question_response: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ActiveChatTurn {
+    id: String,
+    turn: u32,
+    request_id: String,
+    input_id: String,
+    approval: Option<WritePreview>,
 }
 
 struct ActiveTurn {
@@ -63,7 +79,7 @@ struct ActiveTurn {
     notify: Arc<tokio::sync::Notify>,
     cancelled: bool,
     process: Option<OpenCodeSidecar>,
-    live_session: Option<(String, SessionApi)>,
+    live_session: Option<(ActiveChatTurn, SessionApi)>,
 }
 
 struct TurnGuard {
@@ -143,7 +159,7 @@ impl ChatControl {
         Ok(())
     }
 
-    fn set_live_session(&self, id: u32, session: Option<(String, SessionApi)>) {
+    fn set_live_session(&self, id: u32, session: Option<(ActiveChatTurn, SessionApi)>) {
         if let Ok(mut state) = self.state.lock() {
             if let Some(turn) = state.as_mut().filter(|turn| turn.id == id) {
                 turn.live_session = session;
@@ -151,14 +167,44 @@ impl ChatControl {
         }
     }
 
-    fn live_api(&self, window: &str, id: &str) -> Option<SessionApi> {
+    fn live_session(&self, window: &str) -> Option<(ActiveChatTurn, SessionApi)> {
         let state = self.state.lock().ok()?;
         let turn = state
             .as_ref()
             .filter(|turn| turn.window == window && !turn.cancelled)?;
-        let (session, api) = turn.live_session.as_ref()?;
-        (session == id).then(|| api.clone())
+        turn.live_session.clone()
     }
+
+    fn live_api(&self, window: &str, id: &str) -> Option<SessionApi> {
+        let (session, api) = self.live_session(window)?;
+        (session.id == id).then_some(api)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn live_chat_access_is_limited_to_the_owning_window_and_session() {
+    let control = ChatControl::default();
+    let (guard, _) = control.begin("chat-owner").unwrap();
+    let turn = guard.id;
+    control.set_live_session(
+        turn,
+        Some((
+            ActiveChatTurn {
+                id: "ses_a".into(),
+                turn,
+                request_id: "request_a".into(),
+                input_id: "msg_a".into(),
+                approval: None,
+            },
+            SessionApi::new(41321, "private-test-secret").unwrap(),
+        )),
+    );
+    assert!(control.live_api("chat-owner", "ses_a").is_some());
+    assert!(control.live_api("other-window", "ses_a").is_none());
+    assert!(control.live_api("chat-owner", "ses_b").is_none());
+    control.cancel(Some("chat-owner"));
+    assert!(control.live_session("chat-owner").is_none());
 }
 
 fn validate_prompt(text: &str) -> Result<&str, String> {
@@ -395,10 +441,34 @@ async fn bundled_opencode_summarizes_an_article_without_tools() {
 }
 
 #[tauri::command]
+pub async fn get_chat_models(
+    state: tauri::State<'_, AppState>,
+    control: tauri::State<'_, ChatControl>,
+) -> Result<Vec<crate::opencode_api::ChatCatalogModel>, String> {
+    let (settings, key) = configured_model(&state)?;
+    let provider = settings.model["providerID"].as_str().ok_or("Invalid OpenCode provider")?;
+    if settings.custom_provider.is_some() {
+        let name = state.config.lock().map_err(|_| "AI settings are unavailable")?.ai_model.clone();
+        return Ok(vec![crate::opencode_api::ChatCatalogModel { id: "selected".into(), name, variants: Vec::new() }]);
+    }
+    let _store = control.store.lock().await;
+    let (_process, api) = open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
+    api.set_credential(provider, &key).await?;
+    let models = api.chat_models(provider).await;
+    let cleanup = api.clear_credentials().await;
+    cleanup?;
+    models
+}
+
+#[tauri::command]
 pub async fn list_chat_sessions(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
 ) -> Result<Vec<Value>, String> {
+    if let Some((_, api)) = control.live_session(window.label()) {
+        return api.list_sessions().await;
+    }
     let _store = control.store.lock().await;
     let (_process, api) =
         open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
@@ -407,15 +477,58 @@ pub async fn list_chat_sessions(
 
 #[tauri::command]
 pub async fn get_chat_messages(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
 ) -> Result<Vec<Value>, String> {
+    if let Some(api) = control.live_api(window.label(), &id) {
+        // The current turn owns any staged edit. Reading its history must not
+        // undo that operation on a WebView reload.
+        return api.list_messages(&id).await;
+    }
     let _store = control.store.lock().await;
     let (_process, api) =
         open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
     api.clear_staged_edit(&id).await?;
     api.list_messages(&id).await
+}
+
+#[tauri::command]
+pub fn get_active_chat_turn(
+    window: tauri::WebviewWindow,
+    control: tauri::State<ChatControl>,
+) -> Option<ActiveChatTurn> {
+    control.live_session(window.label()).map(|(mut turn, _)| {
+        turn.approval = control.pending.preview(turn.turn as u64);
+        turn
+    })
+}
+
+#[tauri::command]
+pub async fn get_chat_questions(
+    window: tauri::WebviewWindow,
+    control: tauri::State<'_, ChatControl>,
+    id: String,
+) -> Result<Vec<ChatQuestion>, String> {
+    let Some(api) = control.live_api(window.label(), &id) else {
+        return Ok(Vec::new());
+    };
+    api.list_questions(&id).await
+}
+
+#[tauri::command]
+pub async fn reply_chat_question(
+    window: tauri::WebviewWindow,
+    control: tauri::State<'_, ChatControl>,
+    session_id: String,
+    id: String,
+    answer: Option<QuestionAnswer>,
+) -> Result<(), String> {
+    let _response = control.question_response.lock().await;
+    let api = control.live_api(window.label(), &session_id)
+        .ok_or("This question is no longer pending")?;
+    api.reply_question(&session_id, &id, answer).await
 }
 
 #[tauri::command]
@@ -446,6 +559,35 @@ pub async fn fork_chat_session(
     let (_process, api) =
         open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
     api.fork_session(&id, None).await
+}
+
+#[tauri::command]
+pub async fn stage_chat_revert(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    control: tauri::State<'_, ChatControl>,
+    id: String,
+    message_id: String,
+) -> Result<HistoryRevert, String> {
+    let (_turn, _) = control.begin(window.label())?;
+    let _store = control.store.lock().await;
+    let (_process, api) =
+        open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
+    api.stage_history_revert(&id, &message_id).await
+}
+
+#[tauri::command]
+pub async fn clear_chat_revert(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    control: tauri::State<'_, ChatControl>,
+    id: String,
+) -> Result<(), String> {
+    let (_turn, _) = control.begin(window.label())?;
+    let _store = control.store.lock().await;
+    let (_process, api) =
+        open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
+    api.clear_history_revert(&id).await
 }
 
 #[tauri::command]
@@ -485,13 +627,16 @@ pub async fn enqueue_chat_input(
     id: String,
     text: String,
     delivery: InputDelivery,
+    attachments: Option<Vec<ChatAttachment>>,
 ) -> Result<(), String> {
-    let text = validate_prompt(&text)?;
+    let files = attachments.as_deref().unwrap_or_default();
+    validate_attachments(files)?;
+    let text = if text.trim().is_empty() && !files.is_empty() { "" } else { validate_prompt(&text)? };
     let _inbox = control.inbox.lock().await;
     let api = control
         .live_api(window.label(), &id)
         .ok_or("The active reply ended. Your input is still in the composer.")?;
-    api.enqueue_input(&id, text, delivery).await
+    api.enqueue_input_with_files(&id, text, delivery, files).await
 }
 
 #[tauri::command]
@@ -715,15 +860,17 @@ pub async fn stream(
     let (guard, cancelled) = control.begin(window.label())?;
     if (request.session_id.is_none() && (request.edit.is_some() || request.inbox_id.is_some()))
         || (request.edit.is_some() && request.inbox_id.is_some())
+        || (request.inbox_id.is_some() && !request.attachments.is_empty())
     {
         return Err("Invalid chat operation".into());
     }
-    let prompt = if request.inbox_id.is_some() {
+    validate_attachments(&request.attachments)?;
+    let prompt = if request.inbox_id.is_some() || (request.text.trim().is_empty() && !request.attachments.is_empty()) {
         ""
     } else {
         validate_prompt(&request.text)?
     };
-    let (settings, key) = configured_model(&state)?;
+    let (mut settings, key) = configured_model(&state)?;
     let app = window.app_handle().clone();
     let label = window.label().to_owned();
     let turn = guard.id;
@@ -738,7 +885,7 @@ pub async fn stream(
     };
 
     let result = async {
-        let (process, api) = open_private_session_store(state.storage_paths.opencode_dir(), settings.custom_provider).await?;
+        let (process, api) = open_private_session_store(state.storage_paths.opencode_dir(), settings.custom_provider.clone()).await?;
         control.accept_process(turn, process)?;
 
         let turn_result = async {
@@ -748,6 +895,23 @@ pub async fn stream(
         let bridge = McpBridge::start(move |name, args| dispatch_tool(&dispatch_app, &dispatch_control, turn, &dispatch_label, name, args))?;
         let provider_id = settings.model["providerID"].as_str().ok_or("Invalid OpenCode provider")?;
         api.set_credential(provider_id, &key).await?;
+        if let Some(choice) = request.model {
+            if settings.custom_provider.is_some() {
+                if choice.id != "selected" || choice.variant.is_some() {
+                    return Err("This custom endpoint uses the model selected in Settings".into());
+                }
+            } else if settings.model["id"] != choice.id || choice.variant.is_some() {
+                let models = api.chat_models(provider_id).await?;
+                let model = models.iter().find(|model| model.id == choice.id).ok_or("This model is no longer available for the configured provider")?;
+                if choice.variant.as_ref().is_some_and(|variant| !model.variants.contains(variant)) {
+                    return Err("This model no longer supports the selected variant".into());
+                }
+                settings.model = json!({"providerID":provider_id,"id":choice.id});
+                if let Some(variant) = choice.variant {
+                    settings.model["variant"] = json!(variant);
+                }
+            }
+        }
         api.register_clipo_tools(bridge.url(), bridge.token()).await?;
         let permissions = private_config(true)["permissions"].clone();
         let id = if let Some(id) = request.session_id {
@@ -768,15 +932,23 @@ pub async fn stream(
             (_, Some(id)) => SessionInput::Resume(id),
             _ => SessionInput::Prompt(prompt),
         };
-        let reply = api.run_session(&id, input, |event| {
+        let reply = api.run_session_with_files(&id, input, &request.attachments, |event| {
+            if matches!(&event, ChatEvent::Done | ChatEvent::Cancelled | ChatEvent::Failed) {
+                control.set_live_session(turn, None);
+            }
             let event = match event {
                 ChatEvent::Ready(input_id) => {
-                    control.set_live_session(turn, Some((id.clone(), api.clone())));
+                    control.set_live_session(turn, Some((ActiveChatTurn {
+                        id: id.clone(), turn, request_id: request.request_id.clone(), input_id: input_id.clone(), approval: None,
+                    }, api.clone())));
                     AgentStreamEvent::SessionReady { input_id }
                 }
                 ChatEvent::InboxQueued(input) => AgentStreamEvent::InboxQueued { input },
                 ChatEvent::InboxRemoved { id, delivered } => AgentStreamEvent::InboxRemoved { id, delivered },
                 ChatEvent::InboxDeliveryChanged { id, delivery } => AgentStreamEvent::InboxDeliveryChanged { id, delivery },
+                ChatEvent::QuestionAsked(question) => AgentStreamEvent::QuestionAsked { question },
+                ChatEvent::QuestionResolved(id) => AgentStreamEvent::QuestionResolved { id },
+                ChatEvent::QuestionSnapshot(questions) => AgentStreamEvent::QuestionSnapshot { questions },
                 ChatEvent::Text(text) => AgentStreamEvent::TextDelta { text },
                 ChatEvent::Thinking(text) => AgentStreamEvent::ThinkingDelta { text },
                 ChatEvent::ToolStart { id, title } => AgentStreamEvent::ToolUseStart { id, tool_name: title },
@@ -801,10 +973,14 @@ pub async fn stream(
         }.await;
         {
             let _inbox = control.inbox.lock().await;
+            let _response = control.question_response.lock().await;
             control.set_live_session(turn, None);
         }
         if let Err(error) = api.clear_credentials().await {
             log::warn!("Could not remove temporary OpenCode credentials: {error}");
+        }
+        if let Err(message) = &turn_result {
+            emit(AgentStreamEvent::Error { message: message.clone() });
         }
         turn_result
     }.await;

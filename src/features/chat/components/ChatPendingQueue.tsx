@@ -2,7 +2,11 @@ import { ListOrdered, Play, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import type { QueuedChatInput } from '@/hooks/useAiChat';
+import { chatMentionLabel } from '../chatMentions';
 import { splitChatSources } from '../chatSources';
+import { splitChatQuotes } from '../chatQuotes';
+import { restoreChatAttachments } from '../chatAttachments';
+import { ChatAttachmentCards } from './ChatAttachmentCards';
 
 export function ChatPendingQueue({
   items,
@@ -42,27 +46,37 @@ export function ChatPendingQueue({
           )}
         </div>
         <ul className="max-h-28 divide-y divide-border/60 overflow-y-auto px-2.5">
-          {items.map((item) => (
-            <li key={item.id} className="flex items-center gap-2 py-1 text-xs">
-              <span className="min-w-0 flex-1 truncate" title={splitChatSources(item.text).text}>
-                {splitChatSources(item.text).text}
-              </span>
-              <span className="shrink-0 text-muted-foreground">
-                {t(item.delivery === 'steer' ? 'chat.steerWaiting' : 'chat.queued')}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                disabled={busy}
-                aria-label={t('chat.withdrawInput')}
-                title={t('chat.withdrawInput')}
-                onClick={() => onWithdraw(item)}
-              >
-                <X aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
+          {items.map((item) => {
+            const { text, quotes } = splitChatQuotes(splitChatSources(item.text).text);
+            const preview = chatMentionLabel(text) || quotes[0]?.text;
+            const attachments = restoreChatAttachments(item.files, item.id);
+            return (
+              <li key={item.id} className="flex items-center gap-2 py-1 text-xs">
+                <div className="min-w-0 flex-1">
+                  {preview && (
+                    <span className="block truncate" title={preview}>
+                      {preview}
+                    </span>
+                  )}
+                  <ChatAttachmentCards attachments={attachments} />
+                </div>
+                <span className="shrink-0 text-muted-foreground">
+                  {t(item.delivery === 'steer' ? 'chat.steerWaiting' : 'chat.queued')}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={busy}
+                  aria-label={t('chat.withdrawInput')}
+                  title={t('chat.withdrawInput')}
+                  onClick={() => onWithdraw(item)}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </section>

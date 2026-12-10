@@ -1,26 +1,28 @@
-import { invoke } from '@tauri-apps/api/core';
-import { Bot, Check, Copy, LoaderCircle, Pencil, RotateCcw } from 'lucide-react';
-import {
-  isValidElement,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from 'react';
+import { Bot, LoaderCircle, Pencil, RotateCcw } from 'lucide-react';
+import { Fragment, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
 import { Link } from 'react-router-dom';
-import { chatSourceUrl, parseChatSourceUrl, splitChatSources } from '../chatSources';
-import remarkGfm from 'remark-gfm';
+import { chatMentionLabel, splitChatMentions, withoutChatMentionSources } from '../chatMentions';
+import {
+  insertComposerText,
+  readComposerEditable,
+  setComposerSelection,
+  writeComposerEditable,
+} from '../composerEditable';
+import { chatSourceUrl, splitChatSources } from '../chatSources';
+import { splitChatQuotes } from '../chatQuotes';
+import { reasoningHeading } from '../chatReasoningHeading';
+import { IDLE_TURN_PHASE, transitionTurnPhase, viewTurnPhase } from '../chatTurnPhase';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import type { AiMessage, MessageBlock } from '@/hooks/useAiChat';
+import type { AiMessage, ChatSession, MessageBlock, ToolActivityBlock } from '@/hooks/useAiChat';
 import { CollapsibleBlock } from '@/features/knowledge/components/CollapsibleBlock';
 import { ChatToolActivity } from './ChatToolActivity';
 
-const messageActionClass =
-  'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring';
+import { ChatCopyAction, chatMessageActionClass } from './ChatCopyAction';
+import { ChatMarkdown } from './ChatMarkdown';
+import { ChatQuoteCards } from './ChatQuoteCards';
+import { ChatAttachmentCards } from './ChatAttachmentCards';
 
 interface MessageEditor {
   value: string;
@@ -33,48 +35,68 @@ interface MessageEditor {
 
 function InlineMessageEditor({ editor, original }: { editor: MessageEditor; original: string }) {
   const { t } = useTranslation();
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const composing = useRef(false);
   const text = editor.value.trim();
   const canSave = !editor.disabled && Boolean(text) && text !== original.trim();
 
   useLayoutEffect(() => {
     const field = input.current;
-    field?.focus();
-    field?.setSelectionRange(field.value.length, field.value.length);
-  }, []);
+    if (field && !composing.current) writeComposerEditable(field, editor.value);
+  }, [editor.value]);
 
   useLayoutEffect(() => {
     const field = input.current;
     if (!field) return;
-    field.style.height = '0px';
-    field.style.height = `${field.scrollHeight}px`;
-  }, [editor.value]);
+    field.focus({ preventScroll: true });
+    setComposerSelection(field, readComposerEditable(field).length);
+  }, []);
 
   return (
     <form
+      ref={form}
       className="w-full max-w-[90%] space-y-2 rounded-2xl rounded-br-sm border border-border/75 bg-[var(--accent-blue-soft)] p-3 sm:max-w-[82%]"
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) editor.onSave();
       }}
     >
-      <textarea
+      <div
         ref={input}
+        data-chat-inline-editor=""
+        role="textbox"
         aria-label={t('chat.editMessage')}
-        rows={2}
-        value={editor.value}
-        readOnly={editor.disabled}
-        className="block max-h-48 min-h-10 w-full resize-none bg-transparent px-1 text-sm leading-5 outline-none"
-        onChange={(event) => editor.onChange(event.target.value)}
+        aria-multiline="true"
+        aria-readonly={editor.disabled}
+        contentEditable={!editor.disabled}
+        className="block max-h-48 min-h-10 w-full overflow-y-auto bg-transparent px-1 text-sm leading-5 whitespace-pre-wrap wrap-anywhere outline-none [&_[data-chat-mention-id]]:rounded [&_[data-chat-mention-id]]:bg-background/70"
+        style={{ unicodeBidi: 'plaintext' }}
+        onInput={(event) => {
+          if (!composing.current) editor.onChange(readComposerEditable(event.currentTarget));
+        }}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={(event) => {
+          composing.current = false;
+          editor.onChange(readComposerEditable(event.currentTarget));
+        }}
+        onPaste={(event) => {
+          event.preventDefault();
+          if (!editor.disabled) {
+            insertComposerText(event.currentTarget, event.clipboardData.getData('text/plain'));
+          }
+        }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
             editor.onCancel();
           } else if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
+            form.current?.requestSubmit();
           }
         }}
       />
@@ -96,138 +118,73 @@ function InlineMessageEditor({ editor, original }: { editor: MessageEditor; orig
   );
 }
 
-function CopyAction({ text, code = false }: { text: string; code?: boolean }) {
-  const { t } = useTranslation();
-  const [feedback, setFeedback] = useState<'copied' | 'copyFailed'>();
-  const label = t(code ? 'chat.copyCode' : 'chat.copyMessage');
+type AssistantTextBlock = Exclude<MessageBlock, ToolActivityBlock>;
+type TimelineBlock =
+  | (AssistantTextBlock & { id: string })
+  | {
+      type: 'tools';
+      tools: ToolActivityBlock[];
+    };
 
-  return (
-    <div className="flex shrink-0 items-center gap-1">
-      <button
-        type="button"
-        aria-label={label}
-        title={label}
-        className={messageActionClass}
-        onClick={async () => {
-          setFeedback(undefined);
-          try {
-            await invoke('copy_chat_text', { text });
-            setFeedback('copied');
-          } catch {
-            setFeedback('copyFailed');
-          }
-        }}
-      >
-        {feedback === 'copied' ? (
-          <Check className="size-3" aria-hidden="true" />
-        ) : (
-          <Copy className="size-3" aria-hidden="true" />
-        )}
-      </button>
-      <span role="status" className="text-xs text-muted-foreground">
-        {feedback && t(`chat.${feedback}`)}
-      </span>
-    </div>
-  );
+function groupTimeline(blocks: MessageBlock[]): TimelineBlock[] {
+  const timeline: TimelineBlock[] = [];
+  for (const [index, block] of blocks.entries()) {
+    if (block.type !== 'tool_use') {
+      if (block.content.trim()) timeline.push({ ...block, id: String(index) });
+      continue;
+    }
+    const previous = timeline[timeline.length - 1];
+    if (previous?.type === 'tools') previous.tools.push(block);
+    else timeline.push({ type: 'tools', tools: [block] });
+  }
+  return timeline;
 }
 
-function CodeBlock({ children }: { children: ReactNode }) {
-  const props = isValidElement<{ className?: string; children?: string }>(children)
-    ? children.props
-    : undefined;
-  const language = props?.className
-    ?.split(/\s+/)
-    .find((name) => name.startsWith('language-'))
-    ?.slice(9);
-  const text = typeof props?.children === 'string' ? props.children : '';
-
-  return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border/80 bg-muted/45">
-      <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border/80 px-2.5">
-        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{language}</span>
-        {text && <CopyAction text={text.replace(/\n$/, '')} code />}
-      </div>
-      <pre className="overflow-x-auto px-3 py-3 text-xs">{children}</pre>
-    </div>
-  );
-}
-
-const markdownComponents: ComponentProps<typeof ReactMarkdown>['components'] = {
-  p: ({ children }) => <p className="mb-2 last:mb-0 wrap-break-word">{children}</p>,
-  ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-0.5 pl-1">{children}</ul>,
-  ol: ({ children }) => (
-    <ol className="list-decimal list-inside mb-2 space-y-0.5 pl-1">{children}</ol>
-  ),
-  li: ({ children }) => <li className="text-sm">{children}</li>,
-  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
-  em: ({ children }) => <em className="italic">{children}</em>,
-  del: ({ children }) => <del className="line-through opacity-70">{children}</del>,
-  table: ({ children }) => (
-    <div className="overflow-x-auto my-2">
-      <table className="w-full text-xs border-collapse border border-border/50">{children}</table>
-    </div>
-  ),
-  thead: ({ children }) => <thead className="bg-muted/60">{children}</thead>,
-  tbody: ({ children }) => <tbody>{children}</tbody>,
-  tr: ({ children }) => <tr className="border-b border-border/40 even:bg-muted/20">{children}</tr>,
-  th: ({ children }) => (
-    <th className="px-2 py-1 text-left font-semibold border border-border/40">{children}</th>
-  ),
-  td: ({ children }) => <td className="px-2 py-1 border border-border/40">{children}</td>,
-  code: ({ className, children }) => <code className={cn('font-mono', className)}>{children}</code>,
-  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-current/30 pl-3 italic my-2">{children}</blockquote>
-  ),
-  h1: ({ children }) => <h1 className="text-base font-bold mb-2 mt-1">{children}</h1>,
-  h2: ({ children }) => <h2 className="text-sm font-bold mb-1.5 mt-1">{children}</h2>,
-  h3: ({ children }) => <h3 className="text-sm font-semibold mb-1 mt-1">{children}</h3>,
-  a: ({ href, children }) =>
-    parseChatSourceUrl(href) && href ? (
-      <Link to={href} className="underline underline-offset-2">
-        {children}
-      </Link>
-    ) : (
-      <a
-        href={href}
-        className="underline underline-offset-2"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        {children}
-      </a>
-    ),
-  hr: () => <hr className="my-3 border-current/20" />,
-};
-
-function AssistantBlock({ block }: { block: Exclude<MessageBlock, { type: 'tool_use' }> }) {
+function AssistantBlock({ block, live }: { block: AssistantTextBlock; live: boolean }) {
   const { t } = useTranslation();
 
   if (block.type === 'thinking') {
+    const heading = live ? reasoningHeading(block.content) : undefined;
     return (
-      <CollapsibleBlock title={t('chat.reasoning')}>
-        <p className="whitespace-pre-wrap wrap-break-word leading-relaxed text-muted-foreground">
-          {block.content}
-        </p>
-      </CollapsibleBlock>
+      <div data-chat-reasoning="" data-chat-find-skip="">
+        <CollapsibleBlock
+          title={
+            <>
+              {t(live ? 'chat.reasoningActive' : 'chat.reasoning')}
+              {heading && <span className="group-aria-expanded:hidden"> · {heading}</span>}
+            </>
+          }
+          className="w-fit max-w-full border-transparent"
+          headerClassName={cn(
+            'group rounded-md',
+            live && 'ai-shimmer motion-reduce:after:animate-none'
+          )}
+        >
+          <div className="min-w-0 leading-relaxed text-muted-foreground">
+            <ChatMarkdown source={block.content} streaming={live} />
+          </div>
+        </CollapsibleBlock>
+      </div>
     );
   }
-  return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-      {block.content}
-    </ReactMarkdown>
-  );
+  return <ChatMarkdown source={block.content} streaming={live} />;
 }
 
 export function ChatMessageBubble({
   message,
   onEdit,
   onRetry,
+  onRevert,
+  sessions,
+  onOpenSession,
   editor,
 }: {
   message: AiMessage;
   onEdit?: () => void;
   onRetry?: () => void;
+  onRevert?: () => void;
+  sessions?: readonly ChatSession[];
+  onOpenSession?: (id: string) => void;
   editor?: MessageEditor;
 }) {
   const { t } = useTranslation();
@@ -243,22 +200,60 @@ export function ChatMessageBubble({
   }, [editing]);
 
   if (isUser) {
-    const { text, sources } = splitChatSources(message.content);
+    const { text: withQuotes, sources } = splitChatSources(message.content);
+    const { text, quotes } = splitChatQuotes(withQuotes);
+    const attachedSources = withoutChatMentionSources(text, sources);
     return (
       <article aria-label={t('chat.you')} className="flex flex-col items-end gap-0.5">
         {editor ? (
           <InlineMessageEditor editor={editor} original={text} />
         ) : (
           <>
-            <p className="max-w-[90%] rounded-2xl rounded-br-sm bg-[var(--accent-blue-soft)] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word sm:max-w-[82%]">
-              {text}
-            </p>
-            {sources.length > 0 && (
+            {quotes.length > 0 && <ChatQuoteCards quotes={quotes} />}
+            <ChatAttachmentCards attachments={message.attachments ?? []} />
+            {text && (
+              <p
+                data-chat-find-text=""
+                className="max-w-[90%] rounded-2xl rounded-br-sm bg-[var(--accent-blue-soft)] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word sm:max-w-[82%]"
+              >
+                {splitChatMentions(text).map((part, index) =>
+                  typeof part === 'string' ? (
+                    <Fragment key={index}>
+                      {part.split(/(@session:ses_[A-Za-z0-9_-]+)(?![\w/-])/g).map((chunk, i) => {
+                        const id = chunk.startsWith('@session:') ? chunk.slice(9) : null;
+                        const session = id && sessions?.find((item) => item.id === id);
+                        return session && onOpenSession ? (
+                          <button
+                            key={i}
+                            type="button"
+                            className="inline rounded bg-background/70 px-1.5 font-medium underline-offset-2 hover:underline"
+                            onClick={() => onOpenSession(session.id)}
+                          >
+                            {session.title || session.id}
+                          </button>
+                        ) : (
+                          chunk
+                        );
+                      })}
+                    </Fragment>
+                  ) : (
+                    <Link
+                      key={index}
+                      to={chatSourceUrl({ kind: 'knowledge', id: part.id })}
+                      className="inline rounded bg-background/70 px-1.5 font-medium underline-offset-2 hover:underline"
+                    >
+                      @{part.title}
+                    </Link>
+                  )
+                )}
+              </p>
+            )}
+            {attachedSources.length > 0 && (
               <ul
                 aria-label={t('chat.attachedSources')}
                 className="flex max-w-full flex-wrap justify-end gap-1"
               >
-                {sources.map((source) => (
+                {attachedSources.map((source) => (
                   <li key={chatSourceUrl(source)}>
                     <Link
                       to={chatSourceUrl(source)}
@@ -282,7 +277,7 @@ export function ChatMessageBubble({
                   type="button"
                   aria-label={t('chat.editLastInput')}
                   title={t('chat.editLastInput')}
-                  className={messageActionClass}
+                  className={chatMessageActionClass}
                   onClick={onEdit}
                 >
                   <Pencil className="size-3" aria-hidden="true" />
@@ -293,13 +288,24 @@ export function ChatMessageBubble({
                   type="button"
                   aria-label={t('chat.retryLastInput')}
                   title={t('chat.retryLastInput')}
-                  className={messageActionClass}
+                  className={chatMessageActionClass}
                   onClick={onRetry}
                 >
                   <RotateCcw className="size-3" aria-hidden="true" />
                 </button>
               )}
-              <CopyAction text={text} />
+              {onRevert && (
+                <button
+                  type="button"
+                  aria-label={t('chat.revert')}
+                  title={t('chat.revert')}
+                  className={chatMessageActionClass}
+                  onClick={onRevert}
+                >
+                  <RotateCcw className="size-3 -scale-x-100" aria-hidden="true" />
+                </button>
+              )}
+              {Boolean(text.trim()) && <ChatCopyAction text={chatMentionLabel(text)} />}
             </div>
           </>
         )}
@@ -310,7 +316,27 @@ export function ChatMessageBubble({
   const text = blocks
     ? blocks.flatMap((block) => (block.type === 'text' ? [block.content] : [])).join('\n\n')
     : message.content;
-  const tools = blocks?.filter((block) => block.type === 'tool_use') ?? [];
+  const timeline = blocks && groupTimeline(blocks);
+  const last = timeline && timeline[timeline.length - 1];
+  const active = Boolean(message.isStreaming);
+  const phase = viewTurnPhase(
+    transitionTurnPhase(IDLE_TURN_PHASE, {
+      type: 'step',
+      active,
+      session: active ? 'busy' : 'idle',
+      completed: !active,
+      reasoning:
+        last?.type === 'thinking'
+          ? { ref: { messageID: message.id, partID: last.id }, placement: 'separate' }
+          : undefined,
+      error: !active && message.isError ? { interrupted: false, info: { text } } : undefined,
+    })
+  );
+  const showWorking =
+    phase.live &&
+    ((!last && !text.trim()) ||
+      (last?.type === 'tools' &&
+        !blocks?.some((block) => block.type === 'tool_use' && block.status === 'running')));
 
   return (
     <article aria-label={t('chat.agent')} className="flex min-w-0 flex-col gap-2">
@@ -325,30 +351,41 @@ export function ChatMessageBubble({
       </div>
       <div
         className={cn(
-          'min-w-0 text-sm leading-[1.75] wrap-break-word [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-muted [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5',
+          'min-w-0 text-sm leading-[1.75] wrap-break-word',
           message.isError && 'text-destructive'
         )}
       >
-        {tools.length > 0 && (
-          <ChatToolActivity tools={tools} streaming={Boolean(message.isStreaming)} />
-        )}
-        {blocks ? (
-          blocks.map((block, index) =>
-            block.type === 'tool_use' ? null : <AssistantBlock key={index} block={block} />
+        {timeline ? (
+          timeline.map((block) =>
+            block.type === 'tools' ? (
+              <ChatToolActivity
+                key={block.tools[0].id}
+                tools={block.tools}
+                streaming={phase.live}
+              />
+            ) : (
+              <AssistantBlock
+                key={block.id}
+                block={block}
+                live={
+                  block.type === 'thinking'
+                    ? phase.separateThinkingRef?.partID === block.id
+                    : phase.live && block === last
+                }
+              />
+            )
           )
         ) : (
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-            {message.content}
-          </ReactMarkdown>
+          <ChatMarkdown source={message.content} streaming={phase.live} />
         )}
-        {message.isStreaming && !tools.some((tool) => tool.status === 'running') && (
+        {showWorking && (
           <div role="status" className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
             <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
             {t('chat.working')}
           </div>
         )}
       </div>
-      {!message.isStreaming && Boolean(text.trim()) && <CopyAction text={text} />}
+      {!phase.hideCopy && Boolean(text.trim()) && <ChatCopyAction text={text} />}
     </article>
   );
 }

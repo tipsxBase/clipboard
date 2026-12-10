@@ -100,7 +100,7 @@ export function PreviewModal({
             <div className="flex flex-col gap-2">
               {richText ? (
                 <div
-                  className="rounded-md border border-input bg-background shadow-sm overflow-auto text-sm leading-relaxed p-4 min-w-full w-fit"
+                  className="min-w-0 text-sm leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: richText }}
                 />
               ) : (

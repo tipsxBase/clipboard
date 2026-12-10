@@ -1,0 +1,3 @@
+::highlight(clipo-chat-quote) {
+  background-color: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}

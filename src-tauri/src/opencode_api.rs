@@ -1,8 +1,12 @@
 //! Translation of the pinned OpenCode V2 contract into Clipo chat events.
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
 
 const CHAT_INSTRUCTION_KEY: &str = "clipo.behavior";
+const MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
+const HISTORY_REVERT_MARKER: &str = "clipoHistoryRevert";
 const CHAT_INSTRUCTIONS: &str = "\
 You are Clipo's assistant for the user's clipboard and knowledge base. Reply in the user's language.
 For a current note inventory, use list_knowledge_notes starting at after_id 0. Follow next_after_id until it is null when a complete list was requested, or say when the list is partial.
@@ -50,6 +54,76 @@ pub struct QueuedInput {
     pub id: String,
     pub text: String,
     pub delivery: InputDelivery,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<StoredChatAttachment>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct StoredChatAttachment {
+    name: Option<String>,
+    mime: String,
+    data: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ChatAttachment {
+    pub name: String,
+    pub mime: String,
+    pub uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatModelSelection {
+    pub id: String,
+    pub variant: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ChatCatalogModel {
+    pub id: String,
+    pub name: String,
+    pub variants: Vec<String>,
+}
+
+pub fn validate_attachments(files: &[ChatAttachment]) -> Result<(), String> {
+    if files.len() > 8
+        || files.iter().map(|file| file.uri.len()).sum::<usize>()
+            > MAX_ATTACHMENT_BYTES * 4 / 3 + 1024
+    {
+        return Err("Chat attachments exceed the size limit".into());
+    }
+    let mut bytes = 0;
+    for file in files {
+        if file.name.is_empty()
+            || file.name.len() > 512
+            || file
+                .name
+                .chars()
+                .any(|c| c.is_control() || c == '/' || c == '\\')
+        {
+            return Err("Invalid chat attachment name".into());
+        }
+        let data = file
+            .uri
+            .strip_prefix(&format!("data:{};base64,", file.mime))
+            .ok_or("Chat attachments must be provided inline")?;
+        let data = STANDARD
+            .decode(data)
+            .map_err(|_| "Invalid chat attachment encoding")?;
+        bytes += data.len();
+        let valid = match file.mime.as_str() {
+            "image/png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "image/jpeg" => data.starts_with(b"\xff\xd8\xff"),
+            "image/gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+            "image/webp" => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
+            "application/pdf" => data.starts_with(b"%PDF-"),
+            _ => false,
+        };
+        if !valid || bytes > MAX_ATTACHMENT_BYTES {
+            return Err("Invalid or unsupported chat attachment".into());
+        }
+    }
+    Ok(())
 }
 
 pub enum SessionInput<'a> {
@@ -62,12 +136,34 @@ pub enum SessionInput<'a> {
     Resume(&'a str),
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct HistoryRevert {
+    #[serde(rename = "messageID")]
+    message_id: String,
+}
+
+fn explicit_history_revert(state: &Value) -> bool {
+    state["metadata"][HISTORY_REVERT_MARKER] == Value::Bool(true)
+}
+
+fn verify_conversation_revert(state: &Value) -> Result<(), String> {
+    let files = &state["revert"]["files"];
+    if files.is_null() || files.as_array().is_some_and(Vec::is_empty) {
+        Ok(())
+    } else {
+        Err("This staged OpenCode revert includes file changes".into())
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum ChatEvent {
     Ready(String),
     InboxQueued(QueuedInput),
     InboxRemoved { id: String, delivered: bool },
     InboxDeliveryChanged { id: String, delivery: InputDelivery },
+    QuestionAsked(ChatQuestion),
+    QuestionResolved(String),
+    QuestionSnapshot(Vec<ChatQuestion>),
     Text(String),
     Thinking(String),
     ToolStart { id: String, title: String },
@@ -77,12 +173,120 @@ pub enum ChatEvent {
     Failed,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ChatQuestion {
+    pub id: String,
+    #[serde(rename(deserialize = "sessionID"))]
+    pub session_id: String,
+    fields: Vec<QuestionField>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum QuestionFieldType {
+    String,
+    Multiselect,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct QuestionField {
+    #[serde(rename(deserialize = "key"))]
+    id: String,
+    title: String,
+    description: String,
+    #[serde(rename = "type")]
+    kind: QuestionFieldType,
+    options: Vec<QuestionOption>,
+    custom: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct QuestionOption {
+    value: String,
+    label: String,
+    description: String,
+}
+
+pub type QuestionAnswer = BTreeMap<String, Vec<String>>;
+
+fn valid_question_id(id: &str) -> bool {
+    id.starts_with("frm_")
+        && (5..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn decode_question(form: &Value, session: &str) -> Option<ChatQuestion> {
+    if form["sessionID"].as_str()? != session
+        || form["metadata"]["kind"] != "question"
+        || form["metadata"]["tool"]["id"].as_str()?.is_empty()
+        || !valid_message_id(form["metadata"]["tool"]["messageID"].as_str()?)
+        || !valid_question_id(form["id"].as_str()?)
+    {
+        return None;
+    }
+    let question: ChatQuestion = serde_json::from_value(form.clone()).ok()?;
+    (!question.fields.is_empty()
+        && question
+            .fields
+            .iter()
+            .enumerate()
+            .all(|(index, field)| field.id == format!("q{index}")))
+    .then_some(question)
+}
+
+fn encode_question_answer(
+    question: &ChatQuestion,
+    selections: QuestionAnswer,
+) -> Result<Value, String> {
+    let mut answer = serde_json::Map::new();
+    for (id, values) in selections {
+        let field = question
+            .fields
+            .iter()
+            .find(|field| field.id == id)
+            .ok_or("Unknown OpenCode question field")?;
+        if values.is_empty() {
+            continue;
+        }
+        let mut unique = HashSet::new();
+        if values.iter().any(|value| {
+            !unique.insert(value)
+                || (!field.options.iter().any(|option| option.value == *value)
+                    && (!field.custom || value.trim().is_empty()))
+        }) {
+            return Err("Invalid OpenCode question answer".into());
+        }
+        let value = match (field.kind, values.as_slice()) {
+            (QuestionFieldType::String, [value]) => json!(value),
+            (QuestionFieldType::String, _) => return Err("Expected a single answer".into()),
+            (QuestionFieldType::Multiselect, _) => json!(values),
+        };
+        answer.insert(id, value);
+    }
+    let body = json!({"answer": answer});
+    if body.to_string().len() > 64 * 1024 {
+        return Err("OpenCode question answer must be at most 64 KiB".into());
+    }
+    Ok(body)
+}
+
 pub fn decode_event(event: &Value, session_id: &str) -> Option<ChatEvent> {
     let data = &event["data"];
+    if event["type"] == "form.created" {
+        return decode_question(&data["form"], session_id).map(ChatEvent::QuestionAsked);
+    }
     if data["sessionID"].as_str()? != session_id {
         return None;
     }
     Some(match event["type"].as_str()? {
+        "form.replied" | "form.cancelled" => ChatEvent::QuestionResolved(
+            data["id"]
+                .as_str()
+                .filter(|id| valid_question_id(id))?
+                .to_owned(),
+        ),
         "session.inbox.enqueued" => ChatEvent::InboxQueued(decode_inbox_input(
             data["inboxID"].as_str()?,
             &data["item"],
@@ -131,6 +335,12 @@ fn decode_inbox_input(id: &str, value: &Value) -> Option<QueuedInput> {
         id: id.to_owned(),
         text: value["payload"]["text"].as_str()?.to_owned(),
         delivery: serde_json::from_value(value["delivery"].clone()).ok()?,
+        files: value["payload"]["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| serde_json::from_value(file.clone()).ok())
+            .collect(),
     })
 }
 
@@ -150,8 +360,9 @@ pub struct SseFrames {
 
 impl SseFrames {
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Value>, &'static str> {
-        // Bound the size of a single event, not the size of a single HTTP chunk.
-        const MAX_FRAME: usize = 1024 * 1024;
+        // An inbox event can include the entire validated attachment in base64.
+        // Bound a single event, allowing room for textual content and the envelope.
+        const MAX_FRAME: usize = MAX_ATTACHMENT_BYTES * 4 / 3 + 1024 * 1024;
         let mut events = Vec::new();
         for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
             if self.line.len() + self.data.len() + segment.len() > MAX_FRAME {
@@ -189,7 +400,14 @@ pub fn session_path(id: &str, action: &str) -> Result<String, &'static str> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         || !matches!(
             action,
-            "" | "prompt" | "interrupt" | "message" | "model" | "inbox" | "fork" | "revert"
+            "" | "prompt"
+                | "interrupt"
+                | "message"
+                | "model"
+                | "inbox"
+                | "fork"
+                | "revert"
+                | "form"
         )
     {
         return Err("Invalid OpenCode session route");
@@ -321,17 +539,63 @@ impl SessionApi {
 }
 
 impl SessionApi {
-    pub async fn list_inbox(&self, session: &str) -> Result<Vec<QueuedInput>, String> {
-        let result = self
-            .json(reqwest::Method::GET, &session_path(session, "inbox")?, None)
+    pub async fn list_questions(&self, session: &str) -> Result<Vec<ChatQuestion>, String> {
+        let response = self
+            .json(reqwest::Method::GET, &session_path(session, "form")?, None)
             .await?;
-        let rows = result["data"]
+        let forms = response["data"]
             .as_array()
-            .ok_or("Invalid OpenCode inbox response")?;
-        Ok(rows
+            .ok_or("Invalid OpenCode form list")?;
+        Ok(forms
+            .iter()
+            .filter_map(|form| decode_question(form, session))
+            .collect())
+    }
+
+    pub async fn reply_question(
+        &self,
+        session: &str,
+        id: &str,
+        answer: Option<QuestionAnswer>,
+    ) -> Result<(), String> {
+        use reqwest::Method;
+        if !valid_question_id(id) {
+            return Err("Invalid OpenCode question ID".into());
+        }
+        let path = format!("{}/{id}", session_path(session, "form")?);
+        let response = self.json(Method::GET, &path, None).await?;
+        let form = &response["data"];
+        let question = decode_question(form, session)
+            .filter(|question| question.id == id && form["state"]["status"] == "pending")
+            .ok_or("This question is no longer pending")?;
+        if let Some(answer) = answer {
+            let body = encode_question_answer(&question, answer)?;
+            self.json(Method::POST, &format!("{path}/reply"), Some(body))
+                .await?;
+        } else {
+            self.json(Method::DELETE, &path, None).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn list_inbox(&self, session: &str) -> Result<Vec<QueuedInput>, String> {
+        Ok(self
+            .list_inbox_items(session)
+            .await?
             .iter()
             .filter_map(|row| decode_inbox_input(row["id"].as_str()?, row))
             .collect())
+    }
+
+    async fn list_inbox_items(&self, session: &str) -> Result<Vec<Value>, String> {
+        let mut result = self
+            .json(reqwest::Method::GET, &session_path(session, "inbox")?, None)
+            .await?;
+        result
+            .get_mut("data")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .ok_or_else(|| "Invalid OpenCode inbox response".into())
     }
 
     pub async fn enqueue_input(
@@ -340,12 +604,27 @@ impl SessionApi {
         text: &str,
         delivery: InputDelivery,
     ) -> Result<(), String> {
+        self.enqueue_input_with_files(session, text, delivery, &[])
+            .await
+    }
+
+    pub async fn enqueue_input_with_files(
+        &self,
+        session: &str,
+        text: &str,
+        delivery: InputDelivery,
+        files: &[ChatAttachment],
+    ) -> Result<(), String> {
         // An input accepted just as execution ends must stay pending instead of
         // waking another execution as Clipo releases its per-run model credentials.
         self.json(
             reqwest::Method::POST,
             &session_path(session, "prompt")?,
-            Some(json!({"text":text,"delivery":delivery,"resume":false})),
+            Some(if files.is_empty() {
+                json!({"text":text,"delivery":delivery,"resume":false})
+            } else {
+                json!({"text":text,"delivery":delivery,"resume":false,"files":files})
+            }),
         )
         .await?;
         Ok(())
@@ -397,6 +676,14 @@ impl SessionApi {
         {
             return Err("Only the latest input can be edited or retried".into());
         }
+        let state = self.get_session_state(session).await?;
+        if explicit_history_revert(&state) && !state["revert"].is_null() {
+            return Err(
+                "Continue or redo the staged history revert before editing a message".into(),
+            );
+        }
+        self.set_history_revert_marker(session, &state, false)
+            .await?;
         // Fork the complete original first, then archive it before staging a
         // conversation-only revert. OpenCode commits that revert on submission.
         let backup = self.fork_session(session, None).await?;
@@ -410,21 +697,102 @@ impl SessionApi {
             Some(json!({"title":title,"archived":true})),
         )
         .await?;
-        let path = format!("{}/stage", session_path(session, "revert")?);
+        self.stage_conversation_revert(session, id).await?;
+        Ok(())
+    }
+
+    async fn get_session_state(&self, session: &str) -> Result<Value, String> {
+        let mut response = self
+            .json(reqwest::Method::GET, &session_path(session, "")?, None)
+            .await?;
+        response
+            .get_mut("data")
+            .map(Value::take)
+            .ok_or_else(|| "Invalid OpenCode session state".into())
+    }
+
+    async fn set_history_revert_marker(
+        &self,
+        session: &str,
+        state: &Value,
+        marked: bool,
+    ) -> Result<(), String> {
+        if explicit_history_revert(state) == marked {
+            return Ok(());
+        }
+        let mut metadata = state["metadata"].as_object().cloned().unwrap_or_default();
+        if marked {
+            metadata.insert(HISTORY_REVERT_MARKER.into(), Value::Bool(true));
+        } else {
+            metadata.remove(HISTORY_REVERT_MARKER);
+        }
         self.json(
-            reqwest::Method::POST,
-            &path,
-            Some(json!({"messageID":id,"files":false})),
+            reqwest::Method::PATCH,
+            &session_path(session, "")?,
+            Some(json!({"metadata":metadata})),
         )
         .await?;
         Ok(())
     }
 
-    pub async fn clear_staged_edit(&self, session: &str) -> Result<(), String> {
-        let state = self
-            .json(reqwest::Method::GET, &session_path(session, "")?, None)
+    async fn stage_conversation_revert(
+        &self,
+        session: &str,
+        id: &str,
+    ) -> Result<HistoryRevert, String> {
+        let path = format!("{}/stage", session_path(session, "revert")?);
+        let mut response = self
+            .json(
+                reqwest::Method::POST,
+                &path,
+                Some(json!({"messageID":id,"files":false})),
+            )
             .await?;
-        if !state["data"]["revert"].is_null() {
+        let data = response
+            .get_mut("data")
+            .map(Value::take)
+            .ok_or("Invalid OpenCode history boundary")?;
+        let revert: HistoryRevert =
+            serde_json::from_value(data).map_err(|_| "Invalid OpenCode history boundary")?;
+        if revert.message_id != id {
+            return Err("OpenCode staged an unexpected history boundary".into());
+        }
+        Ok(revert)
+    }
+
+    pub async fn stage_history_revert(
+        &self,
+        session: &str,
+        id: &str,
+    ) -> Result<HistoryRevert, String> {
+        use reqwest::Method;
+        if !valid_message_id(id) {
+            return Err("Invalid OpenCode message".into());
+        }
+        let message = format!("{}/{id}", session_path(session, "message")?);
+        let result = self.json(Method::GET, &message, None).await?;
+        if result["data"]["type"] != "user" || result["data"]["id"] != id {
+            return Err("History can only be rewound to a user message in the conversation".into());
+        }
+        if !self.list_inbox_items(session).await?.is_empty() {
+            return Err("Continue or withdraw pending messages before rewinding history".into());
+        }
+        let state = self.get_session_state(session).await?;
+        if explicit_history_revert(&state) {
+            verify_conversation_revert(&state)?;
+        } else {
+            self.clear_revert(session, &state).await?;
+        }
+        // Mark the intent first so a successful stage remains redoable even if
+        // the host exits before seeing its response. The marker alone is inert.
+        self.set_history_revert_marker(session, &state, true)
+            .await?;
+        self.stage_conversation_revert(session, id).await
+    }
+
+    async fn clear_revert(&self, session: &str, state: &Value) -> Result<(), String> {
+        verify_conversation_revert(state)?;
+        if !state["revert"].is_null() {
             self.json(
                 reqwest::Method::DELETE,
                 &session_path(session, "revert")?,
@@ -435,9 +803,46 @@ impl SessionApi {
         Ok(())
     }
 
-    async fn submit_prompt(&self, path: &str, text: &str) -> Result<String, String> {
+    pub async fn clear_history_revert(&self, session: &str) -> Result<(), String> {
+        let state = self.get_session_state(session).await?;
+        if explicit_history_revert(&state) {
+            // OpenCode wakes execution when clearing a boundary, including for
+            // synthetic inputs invisible in the Clipo queue.
+            if !state["revert"].is_null() && !self.list_inbox_items(session).await?.is_empty() {
+                return Err("Finish pending conversation activity before redoing history".into());
+            }
+            self.clear_revert(session, &state).await?;
+            self.set_history_revert_marker(session, &state, false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn clear_staged_edit(&self, session: &str) -> Result<(), String> {
+        let state = self.get_session_state(session).await?;
+        if explicit_history_revert(&state) {
+            verify_conversation_revert(&state)
+        } else {
+            self.clear_revert(session, &state).await
+        }
+    }
+
+    async fn submit_prompt(
+        &self,
+        path: &str,
+        text: &str,
+        files: &[ChatAttachment],
+    ) -> Result<String, String> {
         let response = self
-            .json(reqwest::Method::POST, path, Some(json!({"text":text})))
+            .json(
+                reqwest::Method::POST,
+                path,
+                Some(if files.is_empty() {
+                    json!({"text":text})
+                } else {
+                    json!({"text":text,"files":files})
+                }),
+            )
             .await?;
         response["data"]["id"]
             .as_str()
@@ -512,13 +917,59 @@ impl SessionApi {
             .await
     }
 
+    async fn connect_events(&self) -> Result<(reqwest::Response, SseFrames, Vec<Value>), String> {
+        use std::time::Duration;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut response = self
+                .request(reqwest::Method::GET, "/api/event")?
+                .header(reqwest::header::ACCEPT, "text/event-stream")
+                .send()
+                .await
+                .map_err(|_| "Could not connect to OpenCode events")?;
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|header| header.to_str().ok())
+                .unwrap_or_default();
+            if !response.status().is_success() || !content_type.starts_with("text/event-stream") {
+                return Err("OpenCode did not return an event stream".into());
+            }
+            let mut decoder = SseFrames::default();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| "OpenCode event stream failed")?
+            {
+                let mut frames = decoder.push(&chunk)?;
+                if let Some(index) = frames
+                    .iter()
+                    .position(|frame| frame["type"] == "server.connected")
+                {
+                    return Ok((response, decoder, frames.split_off(index + 1)));
+                }
+            }
+            Err("OpenCode event stream closed before it was ready".into())
+        })
+        .await
+        .map_err(|_| "OpenCode event stream did not become ready")?
+    }
+
     pub async fn run_session(
         &self,
         session: &str,
         input: SessionInput<'_>,
+        emit: impl FnMut(ChatEvent),
+    ) -> Result<(), String> {
+        self.run_session_with_files(session, input, &[], emit).await
+    }
+
+    pub async fn run_session_with_files(
+        &self,
+        session: &str,
+        input: SessionInput<'_>,
+        files: &[ChatAttachment],
         mut emit: impl FnMut(ChatEvent),
     ) -> Result<(), String> {
-        use futures_util::StreamExt;
         use reqwest::Method;
         use std::time::Duration;
         use tokio::time::{timeout_at, Instant};
@@ -528,44 +979,10 @@ impl SessionApi {
         self.ensure_chat_instructions(session).await?;
         let editing = matches!(input, SessionInput::Edit { .. });
         let turn = async {
-            let response = tokio::time::timeout(
-                Duration::from_secs(10),
-                self.request(Method::GET, "/api/event")?
-                    .header(reqwest::header::ACCEPT, "text/event-stream")
-                    .send(),
-            )
-            .await
-            .map_err(|_| "OpenCode event stream did not open")?
-            .map_err(|_| "Could not connect to OpenCode events")?;
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|header| header.to_str().ok())
-                .unwrap_or_default();
-            if !response.status().is_success() || !content_type.starts_with("text/event-stream") {
-                return Err("OpenCode did not return an event stream".into());
-            }
-            let mut stream = response.bytes_stream();
-            let mut decoder = SseFrames::default();
-            // Do not post the prompt until the subscription has been established;
-            // upstream's event API does not replay missed messages.
-            let connection_deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let chunk = timeout_at(connection_deadline, stream.next())
-                    .await
-                    .map_err(|_| "OpenCode event stream was not ready")?
-                    .ok_or("OpenCode event stream closed before it was ready")?
-                    .map_err(|_| "OpenCode event stream failed")?;
-                if decoder
-                    .push(&chunk)?
-                    .iter()
-                    .any(|frame| frame["type"] == "server.connected")
-                {
-                    break;
-                }
-            }
+            // Subscribe first because the event endpoint does not replay missed events.
+            let (mut stream, mut decoder, mut frames) = self.connect_events().await?;
             let id = match input {
-                SessionInput::Prompt(text) => self.submit_prompt(&prompt, text).await?,
+                SessionInput::Prompt(text) => self.submit_prompt(&prompt, text, files).await?,
                 SessionInput::Edit {
                     message_id,
                     text,
@@ -573,7 +990,7 @@ impl SessionApi {
                 } => {
                     self.stage_latest_input_edit(session, message_id, backup_title)
                         .await?;
-                    self.submit_prompt(&prompt, text).await?
+                    self.submit_prompt(&prompt, text, files).await?
                 }
                 SessionInput::Resume(id) => {
                     self.json(
@@ -588,13 +1005,18 @@ impl SessionApi {
             emit(ChatEvent::Ready(id));
             let idle_timeout = Duration::from_secs(300);
             let mut deadline = Instant::now() + idle_timeout;
-            while let Some(chunk) = timeout_at(deadline, stream.next())
-                .await
-                .map_err(|_| "OpenCode stopped responding")?
-            {
-                let bytes = chunk.map_err(|_| "OpenCode event stream was interrupted")?;
-                for frame in decoder.push(&bytes)? {
+            let mut questions = HashSet::new();
+            let mut reconnected = false;
+            loop {
+                for frame in frames.drain(..) {
                     if let Some(event) = decode_event(&frame, session) {
+                        match &event {
+                            ChatEvent::QuestionAsked(question) => {
+                                questions.insert(question.id.clone());
+                            }
+                            ChatEvent::QuestionResolved(id) if !questions.remove(id) => continue,
+                            _ => {}
+                        }
                         let complete = matches!(
                             event,
                             ChatEvent::Done | ChatEvent::Failed | ChatEvent::Cancelled
@@ -605,6 +1027,7 @@ impl SessionApi {
                                 | ChatEvent::Thinking(_)
                                 | ChatEvent::ToolStart { .. }
                                 | ChatEvent::ToolEnd { .. }
+                                | ChatEvent::QuestionResolved(_)
                                 | ChatEvent::InboxRemoved {
                                     delivered: true,
                                     ..
@@ -618,8 +1041,56 @@ impl SessionApi {
                         }
                     }
                 }
+                // The server sends heartbeats every 15s, including while it waits for a user.
+                let heartbeat = Instant::now() + Duration::from_secs(45);
+                let until = if questions.is_empty() {
+                    deadline.min(heartbeat)
+                } else {
+                    heartbeat
+                };
+                if let Ok(Ok(Some(bytes))) = timeout_at(until, stream.chunk()).await {
+                    frames = decoder.push(&bytes)?;
+                    continue;
+                }
+                if questions.is_empty() && Instant::now() >= deadline {
+                    return Err("OpenCode stopped responding".into());
+                }
+                if reconnected {
+                    return Err("OpenCode event stream was interrupted".into());
+                }
+                (stream, decoder, frames) = self.connect_events().await?;
+                // Forms are ephemeral. Reconcile after subscribing to catch questions
+                // asked or settled during the gap, without resubmitting the user's input.
+                let snapshot = self.list_questions(session).await?;
+                questions = snapshot
+                    .iter()
+                    .map(|question| question.id.clone())
+                    .collect();
+                emit(ChatEvent::QuestionSnapshot(snapshot));
+                if questions.is_empty() {
+                    let active = self.json(Method::GET, "/api/session/active", None).await?;
+                    let active = active["data"]
+                        .as_object()
+                        .ok_or("Invalid OpenCode active session list")?;
+                    if !active.contains_key(session) {
+                        // The terminal event was missed. The client reloads durable
+                        // history when execution ends, including any recorded error.
+                        let terminal = frames
+                            .iter()
+                            .filter_map(|frame| decode_event(frame, session))
+                            .find(|event| {
+                                matches!(
+                                    event,
+                                    ChatEvent::Done | ChatEvent::Failed | ChatEvent::Cancelled
+                                )
+                            });
+                        emit(terminal.unwrap_or(ChatEvent::Done));
+                        return Ok(());
+                    }
+                }
+                deadline = Instant::now() + idle_timeout;
+                reconnected = true;
             }
-            Err("OpenCode event stream closed before the turn completed".into())
         };
         let result = turn.await;
         if result.is_err() {
@@ -770,6 +1241,28 @@ impl SessionApi {
 }
 
 impl SessionApi {
+    pub async fn chat_models(&self, provider: &str) -> Result<Vec<ChatCatalogModel>, String> {
+        let result = self.json(reqwest::Method::GET, "/api/model", None).await?;
+        let models = result["data"]
+            .as_array()
+            .ok_or("Invalid OpenCode model list")?;
+        Ok(models
+            .iter()
+            .filter(|model| model["providerID"] == provider && model["enabled"] != false)
+            .filter_map(|model| {
+                let id = model["id"].as_str()?.to_owned();
+                let name = model["name"].as_str().unwrap_or(&id).to_owned();
+                let variants = model["variants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|variant| variant["id"].as_str().map(str::to_owned))
+                    .collect();
+                Some(ChatCatalogModel { id, name, variants })
+            })
+            .collect())
+    }
+
     pub async fn list_sessions(&self) -> Result<Vec<Value>, String> {
         self.list_pages("/api/session", None).await
     }

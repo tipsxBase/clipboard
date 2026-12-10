@@ -33,7 +33,7 @@ pub struct WritePreview {
     pub operation: WriteOperation,
 }
 
-type Pending = Arc<Mutex<HashMap<String, (u64, mpsc::SyncSender<bool>)>>>;
+type Pending = Arc<Mutex<HashMap<String, (WritePreview, mpsc::SyncSender<bool>)>>>;
 
 #[derive(Clone, Default)]
 pub struct PendingWrites(Pending);
@@ -58,15 +58,15 @@ impl PendingWrites {
             .collect::<String>();
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut pending = self.0.lock().map_err(|_| "Approval state is unavailable")?;
-        if pending.values().any(|(active, _)| *active == turn) {
+        if pending.values().any(|(active, _)| active.turn == turn) {
             return Err("A write in this turn is already waiting for confirmation".into());
         }
-        pending.insert(id.clone(), (turn, sender));
         let preview = WritePreview {
             id: id.clone(),
             turn,
             operation: operation.clone(),
         };
+        pending.insert(id.clone(), (preview.clone(), sender));
         let decision = Decision {
             pending: self.0.clone(),
             id,
@@ -76,11 +76,16 @@ impl PendingWrites {
         Ok((preview, decision))
     }
 
+    pub fn preview(&self, turn: u64) -> Option<WritePreview> {
+        self.0.lock().ok()?.values().find(|(preview, _)| preview.turn == turn)
+            .map(|(preview, _)| preview.clone())
+    }
+
     pub fn reply(&self, turn: u64, id: &str, approved: bool) -> bool {
         let Ok(mut pending) = self.0.lock() else {
             return false;
         };
-        if !pending.get(id).is_some_and(|(owner, _)| *owner == turn) {
+        if !pending.get(id).is_some_and(|(owner, _)| owner.turn == turn) {
             return false;
         }
         pending
@@ -90,7 +95,7 @@ impl PendingWrites {
 
     pub fn cancel_turn(&self, turn: u64) {
         if let Ok(mut entries) = self.0.lock() {
-            entries.retain(|_, (owner, _)| *owner != turn);
+            entries.retain(|_, (owner, _)| owner.turn != turn);
         }
     }
 }

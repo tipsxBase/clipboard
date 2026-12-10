@@ -48,6 +48,14 @@ pub fn private_config(chat: bool) -> Value {
         "update": "disable"
     });
     if chat {
+        config["permissions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"action":"question","resource":"*","effect":"allow"}));
+        config["policies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"action":"tool.use","resource":"question:*","effect":"allow"}));
         for (id, _) in BUILTIN_SKILLS {
             config["permissions"]
                 .as_array_mut()

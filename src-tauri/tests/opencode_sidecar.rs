@@ -39,6 +39,24 @@ fn starts_with_a_deny_by_default_agent_policy() {
     );
 }
 
+#[test]
+fn allows_only_the_question_tool_in_the_new_chat_rules() {
+    let chat = sidecar::private_config(true);
+    let isolated = sidecar::private_config(false);
+    let permission = serde_json::json!({"action":"question","resource":"*","effect":"allow"});
+    let policy = serde_json::json!({"action":"tool.use","resource":"question:*","effect":"allow"});
+    assert!(chat["permissions"]
+        .as_array()
+        .unwrap()
+        .contains(&permission));
+    assert!(chat["policies"].as_array().unwrap().contains(&policy));
+    assert!(!isolated["permissions"]
+        .as_array()
+        .unwrap()
+        .contains(&permission));
+    assert!(!isolated["policies"].as_array().unwrap().contains(&policy));
+}
+
 #[cfg(unix)]
 #[test]
 fn runs_only_the_explicit_binary_and_reaps_it_when_dropped() {

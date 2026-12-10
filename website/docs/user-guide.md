@@ -23,12 +23,45 @@ Use the [screenshot guide](./screenshot.md) for capture, annotations, automatic 
 
 Use **History** to find previously copied items and **Snippets** to create reusable text. The item menu offers actions such as copying, editing supported text, adding to a collection, and bringing selected records into chat. Use **Copy as plain text** when you want to discard formatting from a rich text item.
 
+Create, edit, or delete collections from the clipboard sidebar. These actions open compact dialogs that fit within the window.
+
 ### Knowledge and chat
 
-- **Knowledge** supports Markdown articles. Paste Markdown into layout mode to render it, or switch to Monaco source mode to edit the Markdown directly. You can generate an article summary using the configured AI model.
-- **Chat** runs through the OpenCode bundled with Clipo. Choose the provider and model in Clipo Settings. You can open or search existing conversations, queue a message during a response, and edit the last prompt in place.
-- Clipboard records and knowledge articles can be attached to chat. The built-in skills help find and verify sources or organize material into the knowledge base. Knowledge writes proposed by the assistant ask for confirmation.
-- OpenCode session data is saved in Clipo's private SQLite storage. Model requests and the context supplied to them go to the configured provider.
+**Knowledge** supports Markdown articles. Paste Markdown into layout mode to render it, or switch to Monaco source mode to edit the Markdown directly. You can generate an article summary using the configured AI model.
+
+Use the knowledge sidebar to create, edit, or delete groups. The dialogs fit within the window, and deletion requires an empty group.
+
+**Chat** runs through the OpenCode bundled with Clipo. Choose the provider and model in Clipo Settings. The built-in skills help find and verify sources or organize material into the knowledge base. OpenCode sessions are saved in Clipo's private SQLite storage. Model requests and any context you send, including attachments, go to the configured provider.
+
+#### Compose and manage a conversation
+
+- Type `@` to browse recently updated knowledge articles or keep typing to search the knowledge base. Selecting an article inserts `@Article title` at the cursor. Use Backspace or Delete to remove the reference before sending. After sending, select the reference in your message to open the article.
+- Type `/` at the start of the composer to see available commands. `/new` starts a new conversation, `/rename` renames the current conversation, `/fork` creates a branch, and `/model` opens the model picker.
+- Open the model picker from the composer to search models from your configured provider. Choose a model and, when available, a variant for the conversation. **Auto** uses the model's default behavior. Use **Settings** in the picker to change the provider.
+- In an empty composer, use `Up` and `Down` to browse recent prompts. Press `Shift+Up` in an empty composer to open searchable prompt history.
+- Use the attachment button to choose files, paste supported files or images into the composer, or drop them there. Each message can include up to eight PNG, JPEG, GIF, WebP, or PDF files, with a combined limit of 12 MiB. Remove an attachment using its card before sending.
+- Unsent text, article references, source cards, quotes, and attachments are saved locally for each conversation and for the new-chat composer. They return when you reopen the conversation or refresh. While a response is running, you can queue another message with its references and attachments. You can also edit and resend the last prompt in place.
+- To revisit an earlier prompt, choose **Revert conversation to this message** on one of your messages, or run `/undo` for the latest prompt. The prompt and its attachments, sources, and quotes return to the composer. Send the draft to continue from that point, or choose **Restore conversation** or `/redo` before sending to bring back the original timeline. If you edited the draft text, those edits remain available.
+
+#### Quote an answer
+
+1. Select the text in an assistant reply and choose **Add quote** from the selection toolbar.
+2. Enter an optional comment and choose **Add comment**, or choose **Done** to keep the quote on its own. Hold `Alt` while choosing **Add quote** to add the selection directly.
+3. The quote card appears in the composer. Open it to review or change the comment, or remove it before sending. You can send the quote with your next message or use **Send** or **Queue message** in the quote dialog to send it on its own.
+
+#### Find and read replies
+
+- Press `Cmd+F` on macOS or `Ctrl+F` on Windows to search messages in the current conversation. Use `Enter` and `Shift+Enter` to move between matches, and `Esc` to close search.
+- Reasoning, tool activity, and reply text appear in the order they occur. A collapsed reasoning row can show the current heading while the assistant is thinking. Open the row to read the formatted content. Groups of consecutive tool calls show a running count, and you can leave a group open to review individual statuses as they update.
+- The conversation follows new output while you are at the latest reply. Scroll up to read earlier messages and choose **Jump to latest** or scroll to the bottom to follow again.
+- Replies format Markdown as it arrives, including unfinished code fences. Tables, task lists, footnotes, formulas, and images are supported. Code blocks support syntax highlighting for common languages, word wrap, and plain-text copy. Open a Mermaid diagram to zoom or pan with the arrow keys or by dragging. Press `Esc` when zoomed in to reset the view, then press it again to close the preview.
+- Copy a selection inside a Markdown block to paste its basic formatting into other apps. Clipo includes both plain text and HTML without the chat theme's colors or controls.
+
+#### Respond to a question or an approval request
+
+- A pending question temporarily takes the place of the message composer. Select one or more choices according to the question, and enter a custom answer when offered. A reply that fails to submit keeps your answers available for retry.
+- Knowledge writes proposed by the assistant require confirmation. The approval card appears above the composer and aligns with the conversation. For a note update, review the before and after text inside the card. Long previews scroll within the card, with the action buttons below.
+- If the view refreshes or loses its connection while OpenCode is still working, Clipo attempts to reconnect to the active response. Open questions and approval requests return when you reopen the conversation.
 
 ### List Navigation
 
@@ -40,6 +73,7 @@ To improve efficiency, we support multiple navigation methods so your hands don'
   - Emacs style `Ctrl+n` (down) / `Ctrl+p` (up)
 - **Confirm/Paste**: Press `Enter` to paste the selected item into the current active window and automatically close the panel.
 - **Preview Details**: Press `Space` to view detailed information of the currently selected item (useful for long text or large images). Press `Space` again to close the preview.
+  Plain and rich text share the same preview layout. Rich text retains its formatting.
 - **Close Panel**: Press `Esc`.
 
 ## Advanced Features

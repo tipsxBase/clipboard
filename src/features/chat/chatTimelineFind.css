@@ -1,0 +1,8 @@
+::highlight(clipo-chat-find-match) {
+  background-color: color-mix(in srgb, #facc15 52%, transparent);
+}
+
+::highlight(clipo-chat-find-current) {
+  background-color: #fbbf24;
+  color: #241900;
+}

@@ -10,12 +10,349 @@ use serde_json::json;
 
 #[tokio::test]
 #[ignore = "Requires the genuine OpenCode release executable staged by the desktop build"]
+async fn packaged_inline_image_reaches_the_model_and_survives_queue_and_history() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+    use rand::{RngCore, SeedableRng};
+    use std::time::Duration;
+    use tiny_http::{Header, Response, Server};
+
+    let executable = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        });
+    let model = Server::http("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", model.server_addr().to_ip().unwrap());
+    let settings = api::model_configuration("openai", "image-smoke-model", &endpoint).unwrap();
+    let stored = tempfile::tempdir().unwrap();
+    let sidecar = sidecar::OpenCodeSidecar::start_persistent(
+        &executable,
+        settings.custom_provider,
+        stored.path(),
+    )
+    .unwrap();
+    let client = api::SessionApi::new(sidecar.port(), sidecar.password()).unwrap();
+    client
+        .set_credential("clipo-custom", "test-key")
+        .await
+        .unwrap();
+    let session = client
+        .create_chat_session(settings.model, json!([]), "Inline images")
+        .await
+        .unwrap();
+
+    let mut pixels = vec![0; 640 * 640 * 3];
+    rand::rngs::StdRng::seed_from_u64(42).fill_bytes(&mut pixels);
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(&pixels, 640, 640, ExtendedColorType::Rgb8)
+        .unwrap();
+    let attachment = api::ChatAttachment {
+        name: "sample.png".into(),
+        mime: "image/png".into(),
+        uri: format!("data:image/png;base64,{}", STANDARD.encode(png)),
+    };
+    assert!(attachment.uri.len() > 1024 * 1024);
+    api::validate_attachments(std::slice::from_ref(&attachment)).unwrap();
+
+    let worker = std::thread::spawn(move || {
+        let mut inputs = 0;
+        while inputs < 2 {
+            let mut request = model
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.url(), "/v1/chat/completions");
+            let body: serde_json::Value = serde_json::from_reader(request.as_reader()).unwrap();
+            let messages = body["messages"].as_array().unwrap();
+            let title = messages[0]["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("You name conversations"));
+            if !title {
+                let content = messages
+                    .iter()
+                    .rev()
+                    .find(|message| message["role"] == "user")
+                    .unwrap();
+                let image = content["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|part| part["type"] == "image_url")
+                    .expect("Latest model input omitted the image");
+                assert!(image["image_url"]["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("data:image/"));
+                inputs += 1;
+            }
+            let chunk = |delta, finish| {
+                json!({"id":"image-smoke","object":"chat.completion.chunk","created":1,
+                    "model":"image-smoke-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]
+                })
+            };
+            request
+                .respond(
+                    Response::from_string(format!(
+                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                        chunk(
+                            json!({"role":"assistant","content":"Image received."}),
+                            json!(null)
+                        ),
+                        chunk(json!({}), json!("stop"))
+                    ))
+                    .with_header(Header::from_bytes("Content-Type", "text/event-stream").unwrap()),
+                )
+                .unwrap();
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let mut events = Vec::new();
+        client
+            .run_session_with_files(
+                &session,
+                api::SessionInput::Prompt("First image"),
+                std::slice::from_ref(&attachment),
+                |event| events.push(event),
+            )
+            .await
+            .unwrap();
+        assert!(events.contains(&api::ChatEvent::Done), "{events:?}");
+        client
+            .enqueue_input_with_files(
+                &session,
+                "Queued image",
+                api::InputDelivery::Queue,
+                &[attachment],
+            )
+            .await
+            .unwrap();
+        let pending = client.list_inbox(&session).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].text, "Queued image");
+        let queued = serde_json::to_value(&pending[0]).unwrap();
+        assert_eq!(queued["files"][0]["name"], "sample.png");
+        assert!(queued["files"][0]["data"]
+            .as_str()
+            .is_some_and(|data| !data.is_empty()));
+        events.clear();
+        client
+            .run_session(
+                &session,
+                api::SessionInput::Resume(&pending[0].id),
+                |event| events.push(event),
+            )
+            .await
+            .unwrap();
+        assert!(events.contains(&api::ChatEvent::Done), "{events:?}");
+        let history = client.list_messages(&session).await.unwrap();
+        let images: Vec<_> = history
+            .iter()
+            .filter(|message| message["type"] == "user")
+            .map(|message| &message["files"][0])
+            .collect();
+        assert_eq!(images.len(), 2);
+        for image in images {
+            assert_eq!(image["name"], "sample.png");
+            assert!(image["mime"].as_str().unwrap().starts_with("image/"));
+            assert!(image["data"].as_str().is_some_and(|data| !data.is_empty()));
+            assert_eq!(image["source"]["type"], "inline");
+        }
+        assert!(client.list_inbox(&session).await.unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Requires the genuine OpenCode release executable staged by the desktop build"]
+async fn packaged_question_tool_blocks_then_resumes_with_the_user_answer() {
+    use std::time::Duration;
+    use tiny_http::{Header, Response, Server};
+
+    let executable = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        });
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", server.server_addr().to_ip().unwrap());
+    let settings = api::model_configuration("openai", "question-smoke-model", &endpoint).unwrap();
+    let stored = tempfile::tempdir().unwrap();
+    let process = sidecar::OpenCodeSidecar::start_persistent(
+        &executable,
+        settings.custom_provider,
+        stored.path(),
+    )
+    .unwrap();
+    let client = api::SessionApi::new(process.port(), process.password()).unwrap();
+    client.verify_identity(process.pid()).await.unwrap();
+    client
+        .set_credential("clipo-custom", "test-key")
+        .await
+        .unwrap();
+    let session = client
+        .create_chat_session(
+            settings.model,
+            sidecar::private_config(true)["permissions"].clone(),
+            "Question smoke test",
+        )
+        .await
+        .unwrap();
+
+    let mock_model = std::thread::spawn(move || loop {
+        let mut request = server
+            .recv_timeout(Duration::from_secs(12))
+            .unwrap()
+            .unwrap();
+        assert_eq!(request.url(), "/v1/chat/completions");
+        let body: serde_json::Value = serde_json::from_reader(request.as_reader()).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let title_request = messages[0]["content"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("You name conversations"));
+        let answered = messages.iter().any(|message| {
+            message["role"] == "tool"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Garden"))
+        });
+        let (delta, finish) = if title_request {
+            (
+                json!({"role":"assistant","content":"Question smoke test"}),
+                "stop",
+            )
+        } else if answered {
+            (
+                json!({"role":"assistant","content":"Garden selected."}),
+                "stop",
+            )
+        } else {
+            let names = body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str())
+                .collect::<Vec<_>>();
+            assert!(names.contains(&"question"), "{names:?}");
+            assert!(!names
+                .iter()
+                .any(|name| matches!(*name, "shell" | "read" | "write")));
+            let arguments = json!({"questions":[{"question":"Which room?","header":"Room","options":[
+                {"label":"Garden","description":"Outdoors"}, {"label":"Office","description":"Indoors"}
+            ]}]});
+            (
+                json!({"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call_question","type":"function",
+                    "function":{"name":"question","arguments":arguments.to_string()}
+                }]}),
+                "tool_calls",
+            )
+        };
+        let chunk = |delta, finish_reason| {
+            json!({
+                "id":"chatcmpl-question","object":"chat.completion.chunk","created":1,
+                "model":"question-smoke-model","choices":[{"index":0,"delta":delta,"finish_reason":finish_reason}]
+            })
+        };
+        request
+            .respond(
+                Response::from_string(format!(
+                    "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                    chunk(delta, json!(null)),
+                    chunk(json!({}), json!(finish))
+                ))
+                .with_header(Header::from_bytes("Content-Type", "text/event-stream").unwrap()),
+            )
+            .unwrap();
+        if answered {
+            return;
+        }
+    });
+    let (event_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let running_client = client.clone();
+    let running_session = session.clone();
+    let run = tokio::spawn(async move {
+        running_client
+            .run_turn(&running_session, "Ask me which room to use.", |event| {
+                let _ = event_tx.send(event);
+            })
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(18), async {
+        let question = loop {
+            let event = events
+                .recv()
+                .await
+                .expect("The session stopped before asking a question");
+            if let api::ChatEvent::QuestionAsked(question) = event {
+                break question;
+            }
+            assert!(
+                !matches!(
+                    event,
+                    api::ChatEvent::Done | api::ChatEvent::Failed | api::ChatEvent::Cancelled
+                ),
+                "{event:?}"
+            );
+        };
+        assert_eq!(
+            client.list_questions(&session).await.unwrap(),
+            [question.clone()]
+        );
+        client
+            .reply_question(
+                &session,
+                &question.id,
+                Some([("q0".into(), vec!["Garden".into()])].into()),
+            )
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        let mut text = String::new();
+        while let Some(event) = events.recv().await {
+            match event {
+                api::ChatEvent::QuestionResolved(id) => ids.push(id),
+                api::ChatEvent::Text(delta) => text.push_str(&delta),
+                api::ChatEvent::Done => break,
+                _ => {}
+            }
+        }
+        assert_eq!(ids, [question.id]);
+        assert_eq!(text, "Garden selected.");
+        assert!(client.list_questions(&session).await.unwrap().is_empty());
+        run.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+    mock_model.join().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Requires the genuine OpenCode release executable staged by the desktop build"]
 async fn packaged_opencode_loads_policy_calls_clipo_tools_and_streams_reply() {
     const INVENTORY_PROMPT: &str = "当前有哪些知识？";
     const FOLLOW_UP: &str = "Continue this conversation.";
     const QUEUED: &str = "Handle this after the current work.";
     const STEER: &str = "Steer the current work.";
     const RESUMED: &str = "Resume this pending message.";
+    const BRANCH_PROMPT: &str = "Continue the new branch before testing history.";
+    const REWOUND: &str = "Send a new message from the rewound transcript.";
     const EDITED: &str = "Revised message in the original chat.";
     let staged = std::env::current_exe()
         .unwrap()
@@ -137,6 +474,8 @@ async fn packaged_opencode_loads_policy_calls_clipo_tools_and_streams_reply() {
                 Some(STEER) => Some("Steered."),
                 Some(QUEUED) => Some("Queued message processed."),
                 Some(RESUMED) => Some("Pending message resumed."),
+                Some(BRANCH_PROMPT) => Some("Branch continued."),
+                Some(REWOUND) => Some("Rewound message answered."),
                 Some(EDITED) => Some("Edited message answered."),
                 _ => None,
             };
@@ -413,7 +752,7 @@ async fn packaged_opencode_loads_policy_calls_clipo_tools_and_streams_reply() {
 
     let reopened = sidecar::OpenCodeSidecar::start_persistent(
         &staged,
-        model_settings.custom_provider,
+        model_settings.custom_provider.clone(),
         stored.path(),
     )
     .unwrap();
@@ -453,6 +792,78 @@ async fn packaged_opencode_loads_policy_calls_clipo_tools_and_streams_reply() {
         client.list_messages(&session).await.unwrap().len(),
         history.len()
     );
+    client
+        .run_turn(&branch, BRANCH_PROMPT, |_| {})
+        .await
+        .unwrap();
+    let branch_history = client.list_messages(&branch).await.unwrap();
+    let oldest_input = branch_history
+        .iter()
+        .find(|message| message["type"] == "user")
+        .unwrap();
+    let oldest_id = oldest_input["id"].as_str().unwrap().to_owned();
+    let oldest_id = oldest_id.as_str();
+    let target = client
+        .stage_history_revert(&branch, oldest_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(target).unwrap()["messageID"],
+        oldest_id
+    );
+    client.clear_staged_edit(&branch).await.unwrap();
+    let listed = client.list_sessions().await.unwrap();
+    let branched = listed.iter().find(|entry| entry["id"] == branch).unwrap();
+    assert_eq!(branched["metadata"]["clipoHistoryRevert"], true);
+    assert_eq!(branched["revert"]["messageID"], oldest_id);
+    assert_eq!(client.list_messages(&branch).await.unwrap(), branch_history);
+    client.clear_history_revert(&branch).await.unwrap();
+    // Clearing wakes OpenCode's runner, which can append an internal idle record.
+    let transcript = |messages: Vec<serde_json::Value>| {
+        messages
+            .into_iter()
+            .filter(|message| matches!(message["type"].as_str(), Some("user" | "assistant")))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        transcript(client.list_messages(&branch).await.unwrap()),
+        transcript(branch_history)
+    );
+    assert!(client
+        .json(Method::GET, &api::session_path(&branch, "").unwrap(), None)
+        .await
+        .unwrap()["data"]["revert"]
+        .is_null());
+    client
+        .stage_history_revert(&branch, oldest_id)
+        .await
+        .unwrap();
+    drop(reopened);
+    let reopened = sidecar::OpenCodeSidecar::start_persistent(
+        &staged,
+        model_settings.custom_provider,
+        stored.path(),
+    )
+    .unwrap();
+    let client = api::SessionApi::new(reopened.port(), reopened.password()).unwrap();
+    let listed = client.list_sessions().await.unwrap();
+    let branched = listed.iter().find(|entry| entry["id"] == branch).unwrap();
+    assert_eq!(branched["revert"]["messageID"], oldest_id);
+    assert_eq!(branched["metadata"]["clipoHistoryRevert"], true);
+    client
+        .set_credential("clipo-custom", "not-a-real-key")
+        .await
+        .unwrap();
+    client.run_turn(&branch, REWOUND, |_| {}).await.unwrap();
+    let replay = client.list_messages(&branch).await.unwrap();
+    let input: Vec<_> = replay
+        .iter()
+        .filter_map(|message| {
+            (message["type"] == "user").then(|| message["text"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(input, [REWOUND]);
+
     client
         .run_session(
             &session,

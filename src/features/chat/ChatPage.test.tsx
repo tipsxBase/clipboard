@@ -2,9 +2,10 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { ChatPage } from './ChatPage';
-import { encodeChatSources } from './chatSources';
+import { encodeChatMention } from './chatMentions';
+import { encodeChatSources, MAX_CHAT_SOURCES } from './chatSources';
 import { useChatSources } from './useChatSources';
 
 const { invoke, listeners } = vi.hoisted(() => ({
@@ -21,10 +22,23 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-function changeValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
-  const prototype =
-    input instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
-  Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value);
+beforeEach(() => localStorage.clear());
+
+const composerSelector = 'div[data-chat-editor]';
+const inlineEditorSelector = 'div[data-chat-inline-editor]';
+
+function changeValue(
+  input: HTMLInputElement | HTMLTextAreaElement | HTMLDivElement,
+  value: string
+) {
+  if (input instanceof HTMLDivElement) input.textContent = value;
+  else {
+    const prototype =
+      input instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value);
+  }
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -54,8 +68,25 @@ it('loads a native OpenCode conversation and sends only the next message on that
     },
   ];
   let previousVersion: typeof history = [];
+  let reverted: string | undefined;
   invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
-    if (command === 'list_chat_sessions') return entries;
+    if (command === 'list_chat_sessions') {
+      return entries.map((entry) => ({
+        ...entry,
+        ...(reverted && {
+          revert: { messageID: reverted },
+          metadata: { clipoHistoryRevert: true },
+        }),
+      }));
+    }
+    if (command === 'stage_chat_revert') {
+      reverted = String(args?.messageId);
+      return;
+    }
+    if (command === 'clear_chat_revert') {
+      reverted = undefined;
+      return;
+    }
     if (command === 'get_chat_inbox') return [];
     if (command === 'get_chat_messages')
       return args?.id === 'ses_backup' ? previousVersion : history;
@@ -91,6 +122,8 @@ it('loads a native OpenCode conversation and sends only the next message on that
       { initialEntries: ['/chat'] }
     );
     const reference = { kind: 'clipboard' as const, id: 27, title: 'Selected record' };
+    const article = { kind: 'knowledge' as const, id: 82 };
+    const prompt = `Follow up with ${encodeChatMention({ id: 82, title: 'Release notes' })}`;
     await act(async () => root.render(<RouterProvider router={router} />));
     expect(host.textContent).not.toContain('chat.license');
     expect(host.textContent).not.toContain('Copyright (c) 2025 opencode');
@@ -111,34 +144,60 @@ it('loads a native OpenCode conversation and sends only the next message on that
       useChatSources.getState().add([reference]);
     });
     expect(host.textContent).toContain(reference.title);
-    const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-        input,
-        'Follow up'
-      );
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    const input = host.querySelector<HTMLDivElement>(composerSelector)!;
+    const overLimit = Array.from({ length: MAX_CHAT_SOURCES }, (_, index) =>
+      encodeChatMention({ title: `Article ${index + 1}`, id: index + 1 })
+    ).join(' ');
+    await act(async () => changeValue(input, overLimit));
+    await act(async () => host.querySelector<HTMLFormElement>('form')!.requestSubmit());
+    expect(invoke).not.toHaveBeenCalledWith('stream_agent_chat', expect.anything());
+    expect(host.textContent).toContain('chat.sourceLimit');
+    await act(async () => changeValue(input, prompt));
     await act(async () => host.querySelector<HTMLFormElement>('form')!.requestSubmit());
     expect(invoke).toHaveBeenCalledWith('stream_agent_chat', {
       request: {
         session_id: 'ses_existing',
-        text: encodeChatSources('Follow up', [reference]),
+        text: encodeChatSources(prompt, [reference, article]),
         request_id: expect.any(String),
       },
     });
     expect(host.textContent).toContain('Follow up');
+    const mentions = host.querySelectorAll('article a[href="/knowledge?source=82"]');
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0].textContent).toBe('@Release notes');
     expect(host.querySelector('a[href="/?clipboard=27"]')).not.toBeNull();
     expect(useChatSources.getState().sources).toHaveLength(0);
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('article:last-of-type button[aria-label="chat.revert"]')!
+        .click();
+    });
+    expect(input.textContent).toBe('Follow up with @Release notes');
+    expect(
+      host.querySelector('[aria-label="chat.attachedSources"] a[href="/?clipboard=27"]')
+    ).not.toBeNull();
+    expect(
+      host.querySelector('[aria-label="chat.attachedSources"] a[href="/knowledge?source=82"]')
+    ).toBeNull();
+    await act(async () => {
+      Array.from(host.querySelectorAll('button'))
+        .find((button) => button.textContent === 'chat.redo')!
+        .click();
+    });
+    expect(input.textContent).toBe('');
+    expect(host.querySelector('article a[href="/knowledge?source=82"]')?.textContent).toBe(
+      '@Release notes'
+    );
     expect(host.querySelectorAll('button[aria-label="chat.editLastInput"]')).toHaveLength(1);
     await act(async () => changeValue(input, 'Separate composer draft'));
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="chat.editLastInput"]')!.click()
     );
-    const editor = host.querySelector<HTMLTextAreaElement>('article textarea');
-    expect(editor?.value).toBe('Follow up');
+    const editor = host.querySelector<HTMLDivElement>(inlineEditorSelector);
+    expect(editor?.textContent).toBe('Follow up with @Release notes');
+    expect(editor?.querySelector('[contenteditable="false"]')?.textContent).toBe('@Release notes');
     expect(document.activeElement).toBe(editor);
-    expect(input.value).toBe('Separate composer draft');
+    expect(input.textContent).toBe('Separate composer draft');
     await act(async () => {
       editor!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
@@ -146,11 +205,13 @@ it('loads a native OpenCode conversation and sends only the next message on that
       'button[aria-label="chat.editLastInput"]'
     )!;
     expect(document.activeElement).toBe(editButton);
-    expect(host.querySelector('article textarea')).toBeNull();
+    expect(host.querySelector(inlineEditorSelector)).toBeNull();
     await act(async () => editButton.click());
-    const reopenedEditor = host.querySelector<HTMLTextAreaElement>('article textarea')!;
+    const reopenedEditor = host.querySelector<HTMLDivElement>(inlineEditorSelector)!;
     await act(async () => changeValue(reopenedEditor, 'Edited follow up'));
-    await act(async () => reopenedEditor.form!.requestSubmit());
+    await act(async () => {
+      reopenedEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
     expect(invoke).toHaveBeenCalledWith('stream_agent_chat', {
       request: {
         session_id: 'ses_existing',
@@ -162,7 +223,7 @@ it('loads a native OpenCode conversation and sends only the next message on that
     expect(host.querySelector('h1')?.textContent).toBe('Earlier chat');
     expect(host.textContent).toContain('Edited follow up');
     expect(host.textContent).not.toContain('Follow up');
-    expect(input.value).toBe('Separate composer draft');
+    expect(input.textContent).toBe('Separate composer draft');
     expect(previousVersion.some((message) => message.id === 'next')).toBe(true);
     await act(async () =>
       host.querySelector<HTMLAnchorElement>('a[href="/knowledge?source=81"]')!.click()
@@ -180,7 +241,7 @@ it('loads a native OpenCode conversation and sends only the next message on that
   }
 });
 
-it('searches active and archived titles and keeps unsent text scoped to each conversation', async () => {
+it('finds archived chats and restores each conversation draft when the chat page is reopened', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -198,9 +259,13 @@ it('searches active and archived titles and keeps unsent text scoped to each con
   });
 
   try {
-    const router = createMemoryRouter([{ path: '/chat', Component: ChatPage }], {
-      initialEntries: ['/chat'],
-    });
+    const router = createMemoryRouter(
+      [
+        { path: '/chat', Component: ChatPage },
+        { path: '/', element: <div /> },
+      ],
+      { initialEntries: ['/chat'] }
+    );
     await act(async () => root.render(<RouterProvider router={router} />));
     const searchTrigger = host.querySelector<HTMLButtonElement>(
       'button[aria-label="chat.search"]'
@@ -219,7 +284,7 @@ it('searches active and archived titles and keeps unsent text scoped to each con
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const composer = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    const composer = host.querySelector<HTMLDivElement>(composerSelector)!;
     await act(async () => changeValue(composer, 'Unsent note'));
     await act(async () => {
       composer.dispatchEvent(
@@ -243,11 +308,11 @@ it('searches active and archived titles and keeps unsent text scoped to each con
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[title="Clipboard ideas"]')!.click()
     );
-    expect(composer.value).toBe('');
+    expect(composer.textContent).toBe('');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[title="Project notes"]')!.click()
     );
-    expect(composer.value).toBe('Unsent note');
+    expect(composer.textContent).toBe('Unsent note');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="chat.new"]')!.click()
     );
@@ -256,7 +321,19 @@ it('searches active and archived titles and keeps unsent text scoped to each con
       button.textContent?.includes('chat.suggestions.clipboard.title')
     )!;
     await act(async () => suggestion.click());
-    expect(composer.value).toBe('chat.suggestions.clipboard.prompt');
+    expect(composer.textContent).toBe('chat.suggestions.clipboard.prompt');
+    await act(async () => router.navigate('/'));
+    await act(async () => router.navigate('/chat'));
+    const restored = host.querySelector<HTMLDivElement>(composerSelector)!;
+    expect(restored.textContent).toBe('chat.suggestions.clipboard.prompt');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[title="Project notes"]')!.click()
+    );
+    expect(restored.textContent).toBe('Unsent note');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[title="Clipboard ideas"]')!.click()
+    );
+    expect(restored.textContent).toBe('');
     expect(invoke).not.toHaveBeenCalledWith('stream_agent_chat', expect.anything());
   } finally {
     await act(async () => root.unmount());
@@ -298,25 +375,28 @@ it('updates one activity summary while streaming and keeps write confirmation in
       initialEntries: ['/chat'],
     });
     await act(async () => root.render(<RouterProvider router={router} />));
-    await act(async () => changeValue(host.querySelector('textarea')!, 'Find a project link'));
+    const composer = host.querySelector<HTMLDivElement>(composerSelector)!;
+    await act(async () => changeValue(composer, 'Find a project link'));
     await act(async () => host.querySelector('form')!.requestSubmit());
     await act(async () => stream({ kind: 'SessionReady', input_id: 'msg_initial' }));
-    await act(async () => changeValue(host.querySelector('textarea')!, 'Send this when ready'));
+    const queuedPrompt = `Send ${encodeChatMention({ id: 82, title: 'Release notes' })} when ready`;
+    const queuedPayload = encodeChatSources(queuedPrompt, [{ kind: 'knowledge', id: 82 }]);
+    await act(async () => changeValue(composer, queuedPrompt));
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(invoke).toHaveBeenCalledWith('enqueue_chat_input', {
       id: 'ses_current',
-      text: 'Send this when ready',
+      text: queuedPayload,
       delivery: 'queue',
     });
     await act(async () => {
       stream({
         kind: 'InboxQueued',
-        input: { id: 'msg_queued', text: 'Send this when ready', delivery: 'queue' },
+        input: { id: 'msg_queued', text: queuedPayload, delivery: 'queue' },
       });
     });
     const queue = host.querySelector('[aria-label="chat.queueTitle"]');
-    expect(queue?.textContent).toContain('Send this when ready');
-    await act(async () => changeValue(host.querySelector('textarea')!, 'Change direction now'));
+    expect(queue?.textContent).toContain('Send @Release notes when ready');
+    await act(async () => changeValue(composer, 'Change direction now'));
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="chat.steer"]')!.click()
     );
@@ -325,12 +405,29 @@ it('updates one activity summary while streaming and keeps write confirmation in
       text: 'Change direction now',
       delivery: 'steer',
     });
+    await act(async () =>
+      stream({ kind: 'ThinkingDelta', text: '## Check notes\n\nLocate the link in the notes' })
+    );
+    const assistant = host.querySelector('article[aria-label="chat.agent"]')!;
+    const thinking = assistant.querySelector<HTMLButtonElement>('[aria-expanded]')!;
+    expect(thinking.textContent).toContain('chat.reasoningActive');
+    expect(thinking.textContent).toContain('Check notes');
+    expect(thinking.getAttribute('aria-expanded')).toBe('false');
+    expect(assistant.textContent).not.toContain('chat.working');
+    await act(async () => thinking.click());
+    expect(assistant.querySelector('[data-chat-find-skip] h2')?.textContent).toBe('Check notes');
+    expect(assistant.textContent).toContain('Locate the link in the notes');
     await act(async () => {
       stream({ kind: 'ToolUseStart', id: 'first', tool_name: 'clipo_search_knowledge' });
       stream({ kind: 'ToolUseStart', id: 'second', tool_name: 'clipo_search_knowledge' });
       stream({ kind: 'ToolUseDone', id: 'first', status: 'done' });
     });
     const activity = host.querySelector<HTMLDetailsElement>('article details')!;
+    expect(thinking.textContent).toBe('chat.reasoning');
+    expect(thinking.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      thinking.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     expect(activity.open).toBe(false);
     expect(activity.querySelector('summary')?.textContent).toContain(
       'chat.activity.knowledge.running'
@@ -342,6 +439,10 @@ it('updates one activity summary while streaming and keeps write confirmation in
 
     await act(async () => {
       stream({ kind: 'ToolUseDone', id: 'second', status: 'done' });
+      stream({ kind: 'TextDelta', text: 'I found the project link.' });
+    });
+    expect(assistant.textContent).not.toContain('chat.working');
+    await act(async () => {
       stream({ kind: 'ToolUseStart', id: 'copy', tool_name: 'clipo_copy_text' });
       listeners.get('knowledge-chat-write-approval')?.({
         payload: {
@@ -369,12 +470,21 @@ it('updates one activity summary while streaming and keeps write confirmation in
       stream({ kind: 'ToolUseDone', id: 'copy', status: 'declined' });
       stream({ kind: 'Done' });
     });
-    expect(host.querySelectorAll('article details')).toHaveLength(1);
+    const activities = assistant.querySelectorAll('details');
+    expect(activities).toHaveLength(2);
+    expect(activities[0]).toBe(activity);
+    const reply = Array.from(assistant.querySelectorAll('p')).find(
+      (paragraph) => paragraph.textContent === 'I found the project link.'
+    )!;
+    expect(activity.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      reply.compareDocumentPosition(activities[1]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     expect(activity.querySelector('summary')?.textContent).toContain(
       'chat.activity.knowledge.done'
     );
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(activity.textContent).toContain('chat.activity.status.declined');
+    expect(activities[1].textContent).toContain('chat.activity.status.declined');
     await act(async () => {
       stream({ kind: 'InboxRemoved', id: 'msg_queued', delivered: true });
       stream({ kind: 'TextDelta', text: 'Reply to queued input' });
@@ -383,6 +493,123 @@ it('updates one activity summary while streaming and keeps write confirmation in
     expect(host.textContent).toContain('Reply to queued input');
   } finally {
     await act(async () => finish());
+    await act(async () => root.unmount());
+    host.remove();
+    listeners.clear();
+    invoke.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('restores a pending question and preserves the chosen answer when submitting fails', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  let attempts = 0;
+  const question = {
+    id: 'frm_fixture',
+    session_id: 'ses_question',
+    fields: [
+      {
+        id: 'q0',
+        title: 'Format',
+        description: 'Which format?',
+        type: 'string',
+        custom: true,
+        options: [{ label: 'Table', value: 'table', description: 'Columns and rows' }],
+      },
+    ],
+  };
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'list_chat_sessions') return [{ id: 'ses_question', title: 'Question chat' }];
+    if (command === 'get_chat_questions') return [question];
+    if (command === 'get_chat_messages' || command === 'get_chat_inbox') return [];
+    if (command === 'reply_chat_question' && ++attempts === 1) throw new Error('Connection lost');
+  });
+  try {
+    const router = createMemoryRouter([{ path: '/chat', Component: ChatPage }], {
+      initialEntries: ['/chat'],
+    });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[title="Question chat"]')!.click()
+    );
+    expect(host.textContent).toContain('Which format?');
+    expect(host.querySelector(composerSelector)).toBeNull();
+    const radio = host.querySelector<HTMLInputElement>('input[type="radio"]')!;
+    await act(async () => radio.click());
+    const send = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => send.click());
+    expect(host.textContent).toContain('Connection lost');
+    expect(radio.checked).toBe(true);
+    await act(async () => send.click());
+    expect(invoke).toHaveBeenLastCalledWith('reply_chat_question', {
+      sessionId: 'ses_question',
+      id: 'frm_fixture',
+      answer: { q0: ['table'] },
+    });
+    expect(host.querySelector(composerSelector)).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    invoke.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reattaches to the owned active turn and reconciles the final durable message', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  let finished = false;
+  const active = { id: 'ses_recover', turn: 7, request_id: 'request-7', input_id: 'msg_sent' };
+  const hasStop = () =>
+    Array.from(host.querySelectorAll('button')).some(
+      (button) => button.textContent === 'chat.stop'
+    );
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'get_active_chat_turn') return finished ? null : active;
+    if (command === 'list_chat_sessions') return [{ id: active.id, title: 'Recovered chat' }];
+    if (command === 'get_chat_inbox' || command === 'get_chat_questions') return [];
+    if (command === 'get_chat_messages') {
+      return [
+        { type: 'user', id: 'msg_sent', text: 'Existing prompt' },
+        ...(finished
+          ? [
+              {
+                type: 'assistant',
+                id: 'msg_reply',
+                content: [{ type: 'text', text: 'Recovered final answer' }],
+              },
+            ]
+          : []),
+      ];
+    }
+    throw new Error(command);
+  });
+  try {
+    const router = createMemoryRouter([{ path: '/chat', Component: ChatPage }], {
+      initialEntries: ['/chat'],
+    });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    expect(host.textContent).toContain('Existing prompt');
+    expect(hasStop()).toBe(true);
+    await act(async () =>
+      listeners.get('opencode-chat-stream')?.({
+        payload: { request_id: 'foreign', event: { kind: 'Done' } },
+      })
+    );
+    expect(hasStop()).toBe(true);
+    finished = true;
+    await act(async () =>
+      listeners.get('opencode-chat-stream')?.({
+        payload: { request_id: active.request_id, event: { kind: 'Done' } },
+      })
+    );
+    expect(host.textContent).toContain('Recovered final answer');
+    expect(hasStop()).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith('stream_agent_chat', expect.anything());
+  } finally {
     await act(async () => root.unmount());
     host.remove();
     listeners.clear();
@@ -423,11 +650,11 @@ it.each([false, true])(
         initialEntries: ['/chat'],
       });
       await act(async () => root.render(<RouterProvider router={router} />));
-      const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+      const input = host.querySelector<HTMLDivElement>(composerSelector)!;
       await act(async () => changeValue(input, text));
       await act(async () => host.querySelector<HTMLFormElement>('form')!.requestSubmit());
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('Model is unavailable');
-      expect(input.value).toBe(saved ? '' : text);
+      expect(input.textContent).toBe(saved ? '' : text);
       expect(host.querySelector('button[title="Find a link"]')?.getAttribute('aria-current')).toBe(
         'true'
       );
@@ -509,7 +736,9 @@ it('pins from a row menu without opening the chat and can find archived chats fr
         .click()
     );
     expect(host.querySelector('h1')?.textContent).toBe('chat.new');
-    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea')));
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(host.querySelector(composerSelector))
+    );
   } finally {
     await act(async () => root.unmount());
     host.remove();

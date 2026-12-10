@@ -1,0 +1,222 @@
+.chat-markdown {
+  min-width: 0;
+  user-select: text;
+}
+
+.chat-markdown :where(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, dl, details) {
+  margin-block: 0 0.5rem;
+}
+
+.chat-markdown :where(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+}
+.chat-markdown h1 {
+  font-size: 1.125rem;
+}
+.chat-markdown h2 {
+  font-size: 1rem;
+}
+.chat-markdown :where(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.chat-markdown ul {
+  list-style: disc;
+}
+.chat-markdown ol {
+  list-style: decimal;
+}
+.chat-markdown :where(li, blockquote) > :last-child {
+  margin-block-end: 0;
+}
+.chat-markdown a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.chat-markdown a > code {
+  background: transparent;
+  padding-inline: 0;
+}
+.chat-markdown :not(pre) > code {
+  border-radius: 0.25rem;
+  background: var(--muted);
+  padding: 0.125rem 0.25rem;
+}
+
+.chat-markdown blockquote {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.chat-markdown hr {
+  margin-block: 0.75rem;
+  border-color: var(--border);
+}
+.chat-markdown summary {
+  cursor: pointer;
+}
+.chat-markdown details > :not(summary) {
+  margin-inline-start: 1em;
+}
+.chat-markdown input[type='checkbox'] {
+  margin-inline-end: 0.375em;
+}
+.chat-markdown li:has(> input[type='checkbox']) {
+  list-style: none;
+}
+
+.chat-markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 0.5rem;
+}
+
+.chat-markdown-table table {
+  width: 100%;
+  font-size: 0.8125rem;
+  border-collapse: collapse;
+}
+.chat-markdown-table thead {
+  background: var(--muted);
+}
+.chat-markdown-table :where(th, td) {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+}
+
+.chat-markdown-code {
+  margin-block: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--muted) 45%, transparent);
+}
+.chat-markdown-code-actions {
+  display: flex;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-inline: 0.625rem;
+  border-block-end: 1px solid var(--border);
+  user-select: none;
+}
+
+.chat-markdown pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+  white-space: pre;
+  font-size: 0.8125rem;
+}
+.chat-markdown-code[data-code-wrap='true'] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-markdown-code [data-syntax='comment'] {
+  color: var(--muted-foreground);
+}
+.chat-markdown-code [data-syntax='keyword'] {
+  color: #7940a8;
+}
+.chat-markdown-code :is([data-syntax='string'], [data-syntax='regexp']) {
+  color: #166848;
+}
+.chat-markdown-code :is([data-syntax='number'], [data-syntax='annotation']) {
+  color: #9b4e15;
+}
+.chat-markdown-code :is([data-syntax='tag'], [data-syntax='type'], [data-syntax='attribute']) {
+  color: #2756a7;
+}
+
+.dark .chat-markdown-code [data-syntax='keyword'] {
+  color: #d4aaff;
+}
+.dark .chat-markdown-code :is([data-syntax='string'], [data-syntax='regexp']) {
+  color: #73d5a7;
+}
+.dark .chat-markdown-code :is([data-syntax='number'], [data-syntax='annotation']) {
+  color: #ffbd8a;
+}
+.dark
+  .chat-markdown-code
+  :is([data-syntax='tag'], [data-syntax='type'], [data-syntax='attribute']) {
+  color: #a7c3ff;
+}
+
+.chat-markdown .katex-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
+
+.chat-markdown :where(img, video, audio) {
+  max-width: 100%;
+}
+.chat-markdown-image-trigger {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+.chat-markdown-image-trigger img {
+  max-height: 20rem;
+  border-radius: 0.375rem;
+  object-fit: contain;
+}
+.chat-markdown-image-trigger svg {
+  position: absolute;
+  inset: auto 0.5rem 0.5rem auto;
+}
+
+.chat-markdown-diagram {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 0.75rem 2rem;
+}
+.chat-markdown-diagram button {
+  position: absolute;
+  inset: 0.25rem 0.25rem auto auto;
+}
+
+.chat-diagram-preview {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.chat-diagram-preview img {
+  flex: none;
+  max-width: none;
+}
+.chat-diagram-preview[data-zoomed='true'] {
+  cursor: grab;
+}
+.chat-diagram-preview[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.chat-diagram-toolbar {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 0.25rem;
+  justify-self: center;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  padding: 0.25rem;
+}
+
+.chat-diagram-toolbar button[aria-label]:nth-child(2) {
+  width: 3.75rem;
+}
+.chat-diagram-toolbar button:disabled {
+  opacity: 0.35;
+}

@@ -37,3 +37,9 @@ it.each([
   expect(labels).toEqual(expect.arrayContaining(['开始', '请求', '结束']));
   expect(diagram?.querySelector('foreignObject')).toBeNull();
 });
+
+it('cleans staged browser markup when Mermaid rejects a diagram', async () => {
+  const before = Array.from(document.body.children);
+  await expect(renderMermaidSource('this is not a supported diagram', false)).rejects.toThrow();
+  expect(Array.from(document.body.children)).toEqual(before);
+});
