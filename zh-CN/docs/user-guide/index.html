@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">使用指南 | Clipo</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"><meta data-rh="true" property="og:locale" content="zh_CN"><meta data-rh="true" property="og:locale:alternate" content="en"><meta data-rh="true" name="docusaurus_locale" content="zh-CN"><meta data-rh="true" name="docsearch:language" content="zh-CN"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="使用指南 | Clipo"><meta data-rh="true" name="description" content="基础操作"><meta data-rh="true" property="og:description" content="基础操作"><link data-rh="true" rel="icon" href="/clipboard/zh-CN/img/logo.svg"><link data-rh="true" rel="canonical" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/user-guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide" hreflang="zh-CN"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/user-guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"使用指南","item":"https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"}]}</script><link rel="stylesheet" href="/clipboard/zh-CN/assets/css/styles.9960f780.css">
-<script src="/clipboard/zh-CN/assets/js/runtime~main.c38f1c76.js" defer="defer"></script>
+<script src="/clipboard/zh-CN/assets/js/runtime~main.358ae378.js" defer="defer"></script>
 <script src="/clipboard/zh-CN/assets/js/main.546fe23b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -26,12 +26,40 @@
 <p>区域截图、标注、自动滚动截图、录屏及 macOS 授权步骤见<a class="" href="/clipboard/zh-CN/docs/screenshot">截图指南</a>。</p>
 <h3 class="anchor anchorTargetStickyNavbar_yFIk" id="剪贴板历史和片段">剪贴板历史和片段<a href="#剪贴板历史和片段" class="hash-link" aria-label="剪贴板历史和片段的直接链接" title="剪贴板历史和片段的直接链接" translate="no">​</a></h3>
 <p>在「历史记录」查找以前复制的内容，在「片段」创建可重复使用的文本。条目菜单提供复制、编辑受支持的文本、添加到收藏夹、带入对话等操作。需要去掉富文本格式时可复制为纯文本。</p>
+<p>从剪贴板侧栏新建、编辑或删除收藏夹。弹窗采用紧凑布局，并随窗口宽度缩小。</p>
 <h3 class="anchor anchorTargetStickyNavbar_yFIk" id="知识库和对话">知识库和对话<a href="#知识库和对话" class="hash-link" aria-label="知识库和对话的直接链接" title="知识库和对话的直接链接" translate="no">​</a></h3>
+<p>知识库支持 Markdown 文章。在排版模式粘贴 Markdown 可直接渲染，也可用 Monaco 源码模式编辑。文章摘要可以用已配置的模型生成。</p>
+<p>从知识库侧栏新建、编辑或删除分组。弹窗随窗口宽度缩小，只能删除空分组。</p>
+<p>对话由 Clipo 内置的 OpenCode 驱动，模型和提供商在 Clipo 设置中选择。内置的「查找并核实资料」和「整理资料入库」技能可以辅助查找来源和整理笔记。会话保存在 Clipo 私有的 SQLite 数据库中。模型请求及随请求发送的上下文（包括附件）会发给已配置的模型提供商。</p>
+<h4 class="anchor anchorTargetStickyNavbar_yFIk" id="编写消息和管理会话">编写消息和管理会话<a href="#编写消息和管理会话" class="hash-link" aria-label="编写消息和管理会话的直接链接" title="编写消息和管理会话的直接链接" translate="no">​</a></h4>
 <ul>
-<li class="">知识库支持 Markdown 文章。在排版模式粘贴 Markdown 可直接渲染，也可用 Monaco 源码模式编辑。文章摘要可以用已配置的模型生成。</li>
-<li class="">对话由 Clipo 内置的 OpenCode 驱动，模型和提供商在 Clipo 设置中选择。可以搜索和打开会话，将消息排队，或原位编辑最后一条提问。</li>
-<li class="">剪贴板记录和文章可以作为对话上下文。内置「查找并核实资料」和「整理资料入库」两个 Skill，助手写入知识库前会请求确认。</li>
-<li class="">会话保存到 Clipo 私有 SQLite。模型请求及使用的上下文会发给已配置的模型提供商。</li>
+<li class="">输入 <code>@</code> 查看最近更新的知识库文章，继续输入关键词可搜索知识库。选中文章后会在光标处插入 <code>@文章标题</code>。发送前可按 Backspace 或 Delete 移除文章引用，发送后可点击消息中的引用打开文章。</li>
+<li class="">在输入框开头输入 <code>/</code> 查看可用命令。<code>/new</code> 新建对话，<code>/rename</code> 重命名当前会话，<code>/fork</code> 创建分支，<code>/model</code> 打开模型选择器。</li>
+<li class="">在输入框打开模型选择器，搜索已配置提供商的模型。为当前会话选择模型，并在模型提供变体时选择变体。「自动」使用模型的默认行为。要更换提供商，请在选择器中打开「设置」。</li>
+<li class="">输入框为空时，按上、下方向键浏览最近的提问，或按 <code>Shift+↑</code> 打开可搜索的输入历史。</li>
+<li class="">可以用附件按钮选择文件，将支持的文件或图片粘贴到输入框，或将文件拖入输入框。每条消息可添加最多 8 个 PNG、JPEG、GIF、WebP 或 PDF 文件，总大小上限为 12 MiB。发送前可通过附件卡片移除文件。</li>
+<li class="">每个会话及新建对话中的未发送文字、文章引用、来源卡片、回复引用和附件均保存在本机，返回会话或刷新后可继续编辑。回复进行时，可以将带文章引用及附件的下一条消息加入队列。最后一条提问也可原位编辑后重新发送。</li>
+<li class="">要回到较早的提问，在自己的消息上选择「将对话回退到这条消息」，或用 <code>/undo</code> 回到最后一条提问。原提问及其附件、来源和引用会回到输入框。可发送草稿从该位置继续，也可在发送前选择「恢复原对话」或用 <code>/redo</code> 找回原时间线。如果修改了草稿文字，修改会保留。</li>
+</ul>
+<h4 class="anchor anchorTargetStickyNavbar_yFIk" id="引用回复">引用回复<a href="#引用回复" class="hash-link" aria-label="引用回复的直接链接" title="引用回复的直接链接" translate="no">​</a></h4>
+<ol>
+<li class="">在助手回复中选中文字，然后点击浮层中的「添加引用」。</li>
+<li class="">可以填写评论后点击「添加评论」，也可以点击「完成」只保留引用。按住 <code>Alt</code> 点击「添加引用」可直接添加选区。</li>
+<li class="">引用卡片出现在输入框中。可以打开卡片查看或修改评论，也可以在发送前移除。引用可随下一条消息发送，也可在引用弹窗中点击「发送」或「加入队列」单独发送。</li>
+</ol>
+<h4 class="anchor anchorTargetStickyNavbar_yFIk" id="查找和阅读回复">查找和阅读回复<a href="#查找和阅读回复" class="hash-link" aria-label="查找和阅读回复的直接链接" title="查找和阅读回复的直接链接" translate="no">​</a></h4>
+<ul>
+<li class="">在 macOS 按 <code>Cmd+F</code>，在 Windows 按 <code>Ctrl+F</code>，搜索当前会话中的消息。按 <code>Enter</code> 查找下一处，按 <code>Shift+Enter</code> 查找上一处，按 <code>Esc</code> 关闭搜索。</li>
+<li class="">思考过程、工具活动和回复正文按发生顺序显示。正在思考时，折叠的条目可显示当前思考标题，展开可阅读排版后的内容。连续的工具调用会分组并实时更新次数，展开后可查看每项状态。</li>
+<li class="">停留在最新回复时，对话会跟随输出。向上滚动可以阅读较早的消息，点击「跳到最新消息」或滚动到底部可恢复跟随。</li>
+<li class="">回复会随生成进度渲染 Markdown，包括尚未关闭的代码围栏。支持表格、任务列表、脚注、公式和图片。代码块支持常用语言的语法高亮、自动换行和复制纯文本。打开 Mermaid 图表后可缩放，并用方向键或拖动平移。放大时按一次 <code>Esc</code> 恢复适配大小，再按一次关闭预览。</li>
+<li class="">复制 Markdown 块内选中的内容时，剪贴板会同时提供纯文本和带基础格式的 HTML，便于粘贴到其他应用。</li>
+</ul>
+<h4 class="anchor anchorTargetStickyNavbar_yFIk" id="回答问题和处理确认请求">回答问题和处理确认请求<a href="#回答问题和处理确认请求" class="hash-link" aria-label="回答问题和处理确认请求的直接链接" title="回答问题和处理确认请求的直接链接" translate="no">​</a></h4>
+<ul>
+<li class="">助手的提问会暂时替换普通消息输入框。根据提示单选或多选，出现自定义输入框时也可以填写自己的答案。提交失败后会保留答案供重试。</li>
+<li class="">助手写入知识库前会请求确认。确认卡显示在输入框上方，与消息列对齐。更新笔记时，可在卡片内查看修改前后的内容。长预览在卡片内滚动，操作按钮位于预览下方。</li>
+<li class="">页面刷新或暂时断线时，只要 OpenCode 仍在处理回复，Clipo 就会尝试重新连接。重新打开会话时，尚待回答的问题和确认请求会恢复。</li>
 </ul>
 <h3 class="anchor anchorTargetStickyNavbar_yFIk" id="列表导航">列表导航<a href="#列表导航" class="hash-link" aria-label="列表导航的直接链接" title="列表导航的直接链接" translate="no">​</a></h3>
 <p>为了提高效率，我们支持多种导航方式，让您的双手无需离开键盘：</p>
@@ -44,7 +72,8 @@
 </ul>
 </li>
 <li class=""><strong>确认/粘贴</strong>: 按下 <code>Enter</code> 键将选中的内容粘贴到当前活动窗口，并自动关闭面板。</li>
-<li class=""><strong>预览详情</strong>: 按下 <code>Space</code> (空格键) 查看当前选中项的详细信息（适用于长文本或大图）。再次按下 <code>Space</code> 关闭预览。</li>
+<li class=""><strong>预览详情</strong>: 按下 <code>Space</code> (空格键) 查看当前选中项的详细信息（适用于长文本或大图）。再次按下 <code>Space</code> 关闭预览。
+纯文本和富文本使用同样的正文布局，富文本保留原有格式。</li>
 <li class=""><strong>关闭面板</strong>: 按 <code>Esc</code>。</li>
 </ul>
 <h2 class="anchor anchorTargetStickyNavbar_yFIk" id="高级功能">高级功能<a href="#高级功能" class="hash-link" aria-label="高级功能的直接链接" title="高级功能的直接链接" translate="no">​</a></h2>
