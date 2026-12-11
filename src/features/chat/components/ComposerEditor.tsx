@@ -1,5 +1,15 @@
+// Adapted from OpenCode v2.4.4 packages/app/src/composer/editor/editor.tsx.
+// Copyright (c) 2025 opencode. See licenses/OpenCode-MIT.txt.
 import { ArrowUp, CornerUpRight, ListPlus, Paperclip, Settings2, Square } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { allowedChatAttachmentTypes } from '../chatAttachments';
@@ -7,17 +17,26 @@ import { chatMentionLabel, encodeChatMention } from '../chatMentions';
 import {
   getComposerSelection,
   insertComposerText,
+  isEditorDomBlank,
   readComposerEditable,
   setComposerSelection,
   writeComposerEditable,
 } from '../composerEditable';
 import type { StagedChatSource } from '../chatSources';
 import { useChatComposerMenu, type ChatComposerCommand } from '../useChatComposerMenu';
+import {
+  INITIAL_EDITOR_SYNC_STATE,
+  INPUT_PARSED,
+  INPUT_PARSED_BLANK,
+  storeChanged,
+  transitionEditorSync,
+} from './vendor/opencode/composer-editor-sync';
 
-interface ChatComposerProps {
+interface ComposerEditorProps {
   input: RefObject<HTMLDivElement | null>;
   draft: string;
   hasContext?: boolean;
+  contextCards?: ReactNode;
   error: string;
   busy: boolean;
   streaming: boolean;
@@ -44,10 +63,11 @@ function recentPrompts(history: readonly string[]) {
     .reverse();
 }
 
-export function ChatComposer({
+export function ComposerEditor({
   input,
   draft,
   hasContext,
+  contextCards,
   error,
   busy,
   streaming,
@@ -63,15 +83,19 @@ export function ChatComposer({
   sessionKey,
   commands = [],
   onInsertMention,
-}: ChatComposerProps) {
+}: ComposerEditorProps) {
   const { t } = useTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const menuId = useId();
   const historyId = `${menuId}-history`;
   const historySearch = useRef<HTMLInputElement>(null);
   const historyPopover = useRef<HTMLDivElement>(null);
+  const restoreHistoryFocus = useRef(false);
   const browsing = useRef<HistoryStep | undefined>(undefined);
   const composing = useRef(false);
+  const sync = useRef(INITIAL_EDITOR_SYNC_STATE);
+  const pasteFrame = useRef<number | undefined>(undefined);
+  const activeSession = useRef(sessionKey);
   const pendingCaret = useRef<{ value: string; position: number } | undefined>(undefined);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
@@ -97,9 +121,38 @@ export function ChatComposer({
   const menuOpen = Boolean(trigger && (choices.length || trigger.mode === 'mention'));
   const selectedIndex = Math.min(highlight, Math.max(0, choices.length - 1));
   const canSend = Boolean(draft.trim() || hasContext) && !sendDisabled;
+  const submit = (alternate = false) => {
+    if (busy || historyOpen || !canSend) return;
+    browsing.current = undefined;
+    if (alternate && streaming && onSteer) onSteer();
+    else onSend();
+  };
+
+  // React's synthetic beforeinput doesn't reliably expose native inputType.
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const beforeInput = (event: InputEvent) => {
+      if (
+        event.inputType !== 'insertParagraph' ||
+        event.isComposing ||
+        composing.current ||
+        typeof field.ownerDocument.execCommand !== 'function'
+      )
+        return;
+      event.preventDefault();
+      field.ownerDocument.execCommand('insertLineBreak');
+    };
+    field.addEventListener('beforeinput', beforeInput);
+    return () => {
+      field.removeEventListener('beforeinput', beforeInput);
+      if (pasteFrame.current !== undefined) cancelAnimationFrame(pasteFrame.current);
+    };
+  }, [input]);
 
   useLayoutEffect(() => {
     browsing.current = undefined;
+    restoreHistoryFocus.current = false;
     pendingCaret.current = undefined;
     setHistoryQuery(null);
     setDismissed(null);
@@ -158,15 +211,16 @@ export function ChatComposer({
     return true;
   };
 
-  const closeHistory = (selection: string | undefined, focus: boolean) => {
+  const closeHistory = (selection?: string) => {
+    const value = selection ?? draft;
+    restoreHistoryFocus.current = true;
+    pendingCaret.current = { value, position: value.length };
     setHistoryQuery(null);
     if (selection !== undefined) {
       browsing.current = undefined;
       setDismissed(selection);
-      pendingCaret.current = { value: selection, position: selection.length };
       onDraftChange(selection);
     }
-    if (focus) input.current?.focus({ preventScroll: true });
   };
 
   useEffect(() => {
@@ -209,20 +263,46 @@ export function ChatComposer({
 
   useLayoutEffect(() => {
     const field = input.current;
-    if (!field || composing.current) return;
+    if (!field) return;
+    const switchedSession = activeSession.current !== sessionKey;
+    if (switchedSession) {
+      activeSession.current = sessionKey;
+      composing.current = false;
+      sync.current = INITIAL_EDITOR_SYNC_STATE;
+      // A different draft must not inherit the previous draft’s local blank lines.
+      field.replaceChildren();
+    }
+    if (composing.current) return;
     const pending = pendingCaret.current;
-    if (readComposerEditable(field) !== shownDraft) writeComposerEditable(field, shownDraft);
+    const transition = transitionEditorSync(
+      sync.current,
+      storeChanged(
+        readComposerEditable(field) === shownDraft,
+        !shownDraft && isEditorDomBlank(field)
+      )
+    );
+    sync.current = transition.state;
+    if (transition.render) writeComposerEditable(field, shownDraft);
+    if (!historyOpen && restoreHistoryFocus.current) {
+      restoreHistoryFocus.current = false;
+      field.focus({ preventScroll: true });
+    }
     if (pending && pending.value === shownDraft) {
       pendingCaret.current = undefined;
       setComposerSelection(field, pending.position);
       setCaret(pending.position);
     }
-  }, [shownDraft, input, historyOpen]);
+  }, [shownDraft, input, historyOpen, sessionKey]);
 
   const updateFromEditor = (field: HTMLDivElement) => {
-    const value = readComposerEditable(field);
+    const localBlank = Boolean(field.firstChild && isEditorDomBlank(field));
+    const value = localBlank ? '' : readComposerEditable(field);
+    sync.current = transitionEditorSync(
+      sync.current,
+      localBlank ? INPUT_PARSED_BLANK : INPUT_PARSED
+    ).state;
     browsing.current = undefined;
-    setCaret(getComposerSelection(field).start);
+    setCaret(localBlank ? 0 : getComposerSelection(field).start);
     setDismissed(null);
     setHighlight(0);
     onDraftChange(value);
@@ -234,10 +314,7 @@ export function ChatComposer({
         className="mx-auto max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!historyOpen) {
-            browsing.current = undefined;
-            onSend();
-          }
+          submit();
         }}
       >
         {error && (
@@ -283,13 +360,13 @@ export function ChatComposer({
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === 'Escape') {
                     event.preventDefault();
-                    closeHistory(undefined, true);
+                    closeHistory();
                     return;
                   }
                   if (event.altKey || event.metaKey || event.ctrlKey) return;
                   if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
                     event.preventDefault();
-                    if (preview !== undefined) closeHistory(preview, true);
+                    if (preview !== undefined) closeHistory(preview);
                     return;
                   }
                   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -320,7 +397,7 @@ export function ChatComposer({
                     className="cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseMove={() => setHistoryHighlight(index)}
-                    onClick={() => closeHistory(text, true)}
+                    onClick={() => closeHistory(text)}
                   >
                     {chatMentionLabel(text)}
                   </li>
@@ -368,6 +445,7 @@ export function ChatComposer({
               )}
             </ul>
           )}
+          {contextCards}
           <div
             ref={input}
             data-chat-editor=""
@@ -400,13 +478,6 @@ export function ChatComposer({
               composing.current = false;
               updateFromEditor(event.currentTarget);
             }}
-            onBeforeInput={(event) => {
-              if ((event.nativeEvent as InputEvent).inputType !== 'insertParagraph') return;
-              if (typeof document.execCommand === 'function') {
-                event.preventDefault();
-                document.execCommand('insertLineBreak');
-              }
-            }}
             onKeyUp={(event) => setCaret(getComposerSelection(event.currentTarget).start)}
             onPointerUp={(event) => setCaret(getComposerSelection(event.currentTarget).start)}
             onFocus={(event) => {
@@ -421,20 +492,43 @@ export function ChatComposer({
                 return;
               }
               const text = event.clipboardData.getData('text/plain');
-              if (!text || busy) return;
+              if (!text || busy || historyOpen) return;
               event.preventDefault();
-              insertComposerText(event.currentTarget, text);
+              const field = event.currentTarget;
+              if (!insertComposerText(field, text)) return;
+
+              // Programmatic multiline insertion may leave the caret outside the scroll viewport.
+              if (pasteFrame.current !== undefined) cancelAnimationFrame(pasteFrame.current);
+              pasteFrame.current = requestAnimationFrame(() => {
+                pasteFrame.current = undefined;
+                const selection = field.ownerDocument.getSelection();
+                if (
+                  !selection?.isCollapsed ||
+                  !selection.rangeCount ||
+                  !field.contains(selection.anchorNode)
+                )
+                  return;
+                const caret = selection.getRangeAt(0).getBoundingClientRect?.();
+                if (!caret?.height) return;
+                const bounds = field.getBoundingClientRect();
+                if (caret.bottom > bounds.bottom - 8)
+                  field.scrollTop += caret.bottom - bounds.bottom + 8;
+                if (caret.top < bounds.top + 8) field.scrollTop += caret.top - bounds.top - 8;
+              });
             }}
             onKeyDown={(event) => {
-              if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)
-                return;
               if (
-                event.key === 'Enter' &&
-                !event.metaKey &&
-                !event.ctrlKey &&
-                window.matchMedia?.('(pointer: coarse)').matches
+                busy ||
+                composing.current ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229
               )
                 return;
+              const mod = event.metaKey || event.ctrlKey;
+              const touch =
+                !('__TAURI_INTERNALS__' in window) &&
+                window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+              if (touch && event.key === 'Enter' && !mod) return;
               if (
                 menuOpen &&
                 choices.length &&
@@ -482,17 +576,9 @@ export function ChatComposer({
                 }
                 return;
               }
-              if (
-                event.key === 'Enter' &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing &&
-                event.keyCode !== 229
-              ) {
+              if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                if (!event.repeat && !historyOpen) {
-                  browsing.current = undefined;
-                  onSend();
-                }
+                if (!event.repeat) submit(mod && !touch);
               }
             }}
           />

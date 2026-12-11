@@ -101,6 +101,18 @@ const enterDays = (value: string) =>
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
+it('prevents file drops from navigating the workspace', () => {
+  const main = container.querySelector('main')!;
+  const drop = (types: string[]) => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { types } });
+    return main.dispatchEvent(event);
+  };
+
+  expect(drop(['Files'])).toBe(false);
+  expect(drop(['text/plain'])).toBe(true);
+});
+
 it('opens the update dialog from the tray and keeps it open through retry and installation', async () => {
   const release = { current_version: '0.6.1', version: '0.6.3' };
   await emit('update-available', release);

@@ -17,6 +17,18 @@ pub fn is_login_launch(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> boo
     }) && args.next().is_none()
 }
 
+pub(super) fn prepare_main_window_file_drop(config: &mut tauri::utils::config::Config) {
+    if let Some(main) = config
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main")
+    {
+        // Let the WebView deliver dropped files to the composer's HTML drop target.
+        main.drag_drop_enabled = false;
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const TRAFFIC_LIGHT_INSET_Y: f64 = 21.0;
 
@@ -144,6 +156,27 @@ mod tests {
 
         guard.note_dismissal(start);
         assert!(!guard.consume_recent_dismissal(start + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn main_window_delivers_file_drops_to_the_webview() {
+        use super::prepare_main_window_file_drop;
+        use tauri::utils::config::{Config, WindowConfig};
+
+        let mut config = Config::default();
+        config.app.windows = ["main", "popup", "screenshot_0"]
+            .map(|label| WindowConfig {
+                label: label.into(),
+                ..Default::default()
+            })
+            .to_vec();
+
+        prepare_main_window_file_drop(&mut config);
+
+        assert!(!config.app.windows[0].drag_drop_enabled);
+        assert!(config.app.windows[1..]
+            .iter()
+            .all(|window| window.drag_drop_enabled));
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]

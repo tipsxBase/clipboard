@@ -53,7 +53,7 @@ import { cn } from '@/lib/utils';
 import type { KnowledgeGroup } from '@/types';
 import { KnowledgeGroupPicker } from '@/features/knowledge/components/KnowledgeGroupPicker';
 import { KnowledgeWriteApproval } from '@/features/knowledge/components/KnowledgeWriteApproval';
-import { ChatComposer } from './components/ChatComposer';
+import { ComposerEditor } from './components/ComposerEditor';
 import { ChatAttachmentCards } from './components/ChatAttachmentCards';
 import { ChatMessageBubble } from './components/ChatMessageBubble';
 import { ChatModelPicker } from './components/ChatModelPicker';
@@ -507,6 +507,55 @@ export function ChatPage() {
     />
   );
 
+  const sourceCards = sources.length > 0 && (
+    <ul
+      aria-label={t('chat.attachedSources')}
+      className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto p-0.5"
+    >
+      {sources.map((source) => (
+        <li
+          key={chatSourceUrl(source)}
+          className="flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs"
+        >
+          <Link to={chatSourceUrl(source)} className="truncate hover:underline">
+            {source.title ||
+              t(source.kind === 'clipboard' ? 'chat.clipboardSource' : 'chat.knowledgeSource') +
+                ' #' +
+                source.id}
+          </Link>
+          <button
+            type="button"
+            className="rounded p-1 hover:bg-background"
+            aria-label={t('chat.removeSource')}
+            onClick={() => removeSources([source])}
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  const composerContext = Boolean(sourceCards || quotes.length || attachments.length) && (
+    <div className="grid gap-1 px-1 pb-1">
+      {sourceCards}
+      {(quotes.length > 0 || attachments.length > 0) && (
+        <div className="grid gap-1">
+          <ChatQuoteCards
+            quotes={quotes}
+            onOpen={quoteSelection.openComment}
+            onRemove={(id) => updateQuotes((current) => current.filter((quote) => quote.id !== id))}
+          />
+          <ChatAttachmentCards
+            attachments={attachments}
+            onRemove={(id) =>
+              updateAttachments((current) => current.filter((file) => file.id !== id))
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex h-full min-w-0">
       {!shell?.sidebarCollapsed && (
@@ -824,52 +873,8 @@ export function ChatPage() {
           onContinue={resumeQueue}
           onWithdraw={(item) => void manageInbox(() => chat.withdraw(item.id))}
         />
-        {sources.length > 0 && (
-          <ul
-            aria-label={t('chat.attachedSources')}
-            className="mx-auto flex max-h-28 w-full max-w-3xl flex-wrap gap-1.5 overflow-y-auto px-4 pb-2"
-          >
-            {sources.map((source) => (
-              <li
-                key={chatSourceUrl(source)}
-                className="flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs"
-              >
-                <Link to={chatSourceUrl(source)} className="truncate hover:underline">
-                  {source.title ||
-                    t(
-                      source.kind === 'clipboard' ? 'chat.clipboardSource' : 'chat.knowledgeSource'
-                    ) +
-                      ' #' +
-                      source.id}
-                </Link>
-                <button
-                  type="button"
-                  className="rounded p-1 hover:bg-background"
-                  aria-label={t('chat.removeSource')}
-                  onClick={() => removeSources([source])}
-                >
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {(quotes.length > 0 || attachments.length > 0) && !question && (
-          <div className="mx-auto w-full max-w-3xl px-3 pb-2 sm:px-6">
-            <ChatQuoteCards
-              quotes={quotes}
-              onOpen={quoteSelection.openComment}
-              onRemove={(id) =>
-                updateQuotes((current) => current.filter((quote) => quote.id !== id))
-              }
-            />
-            <ChatAttachmentCards
-              attachments={attachments}
-              onRemove={(id) =>
-                updateAttachments((current) => current.filter((file) => file.id !== id))
-              }
-            />
-          </div>
+        {question && sourceCards && (
+          <div className="mx-auto w-full max-w-3xl px-3 pb-2 sm:px-6">{sourceCards}</div>
         )}
         {question ? (
           <ChatQuestion
@@ -878,12 +883,13 @@ export function ChatPage() {
             onReply={(answer) => chat.replyToQuestion(question, answer)}
           />
         ) : (
-          <ChatComposer
+          <ComposerEditor
             input={input}
             history={promptHistory}
             sessionKey={draftKey}
             draft={draft}
             hasContext={quotes.length > 0 || attachments.length > 0}
+            contextCards={composerContext}
             error={actionError || (editing?.showError ? '' : chat.error)}
             busy={archived || (chat.isStreaming ? !chat.ready : busy)}
             streaming={chat.isStreaming}

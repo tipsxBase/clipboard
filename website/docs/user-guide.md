@@ -35,11 +35,12 @@ Use the knowledge sidebar to create, edit, or delete groups. The dialogs fit wit
 
 #### Compose and manage a conversation
 
+- Press `Enter` to send or `Shift+Enter` to insert a line break. While a response is running, `Enter` queues your draft and `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux sends it as guidance for the running response. Source, quote, and attachment cards appear above the text inside the composer.
 - Type `@` to browse recently updated knowledge articles or keep typing to search the knowledge base. Selecting an article inserts `@Article title` at the cursor. Use Backspace or Delete to remove the reference before sending. After sending, select the reference in your message to open the article.
 - Type `/` at the start of the composer to see available commands. `/new` starts a new conversation, `/rename` renames the current conversation, `/fork` creates a branch, and `/model` opens the model picker.
 - Open the model picker from the composer to search models from your configured provider. Choose a model and, when available, a variant for the conversation. **Auto** uses the model's default behavior. Use **Settings** in the picker to change the provider.
 - In an empty composer, use `Up` and `Down` to browse recent prompts. Press `Shift+Up` in an empty composer to open searchable prompt history.
-- Use the attachment button to choose files, paste supported files or images into the composer, or drop them there. Each message can include up to eight PNG, JPEG, GIF, WebP, or PDF files, with a combined limit of 12 MiB. Remove an attachment using its card before sending.
+- Use the attachment button to choose files, paste supported files or images into the composer, or drag them from Finder or your file manager into the composer. Each message can include up to eight PNG, JPEG, GIF, WebP, or PDF files, with a combined limit of 12 MiB. Remove an attachment using its card before sending.
 - Unsent text, article references, source cards, quotes, and attachments are saved locally for each conversation and for the new-chat composer. They return when you reopen the conversation or refresh. While a response is running, you can queue another message with its references and attachments. You can also edit and resend the last prompt in place.
 - To revisit an earlier prompt, choose **Revert conversation to this message** on one of your messages, or run `/undo` for the latest prompt. The prompt and its attachments, sources, and quotes return to the composer. Send the draft to continue from that point, or choose **Restore conversation** or `/redo` before sending to bring back the original timeline. If you edited the draft text, those edits remain available.
 

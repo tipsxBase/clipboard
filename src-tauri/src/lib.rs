@@ -81,10 +81,10 @@ pub fn run() {
     let current_captures = Arc::new(Mutex::new(None));
     let current_captures_state = current_captures.clone();
     let launch_in_background = is_login_launch(std::env::args_os().skip(1));
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    main_window::prepare_main_window_file_drop(context.config_mut());
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let context = {
-        let mut context = context;
         let style = if cfg!(target_os = "macos") {
             tauri::TitleBarStyle::Overlay
         } else {

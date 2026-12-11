@@ -1,3 +1,5 @@
+// DOM traversal and mention rendering adapted from OpenCode v2.4.4
+// packages/app/src/composer/editor/{editor.tsx,dom.ts}. See licenses/OpenCode-MIT.txt.
 import { encodeChatMention, splitChatMentions, type ChatMention } from './chatMentions';
 
 type DomPoint = { node: Node; offset: number };
@@ -83,6 +85,20 @@ function* parseComposerEditor(
       yield { value: '\n', before: { node, offset: node.childNodes.length }, after };
     }
   }
+}
+
+export function isEditorDomBlank(node: Node): boolean {
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child instanceof Text) {
+      if (/[^\n\u200b]/u.test(child.data)) return false;
+    } else if (
+      child instanceof HTMLElement &&
+      (mentionParts.has(child) || (!isBreak(child) && !isEditorDomBlank(child)))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function readComposerEditable(root: HTMLElement | DocumentFragment): string {

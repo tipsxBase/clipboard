@@ -101,6 +101,10 @@ export function RootLayout() {
       data-module={isChat ? 'chat' : isKnowledge ? 'knowledge' : 'clipboard'}
       data-sidebar={sidebarCollapsed || isKnowledgeTrash ? 'collapsed' : 'expanded'}
       data-window-frame={mainWindowFrame()}
+      onDrop={(event) => {
+        // A file dropped outside a drop target must not navigate the WebView away from Clipo.
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
       style={
         { '--knowledge-sidebar-preferred-width': `${knowledgeSidebarWidth}px` } as CSSProperties
       }

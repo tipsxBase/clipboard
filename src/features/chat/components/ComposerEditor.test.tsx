@@ -2,7 +2,7 @@
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { ChatComposer } from './ChatComposer';
+import { ComposerEditor } from './ComposerEditor';
 import {
   getComposerSelection,
   setComposerSelection,
@@ -19,19 +19,29 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 function Fixture({
   sessionKey = 'first',
   initial = '',
+  sendDisabled = false,
+  streaming = false,
+  onSend,
+  onSteer,
 }: {
   sessionKey?: string;
   initial?: string;
+  sendDisabled?: boolean;
+  streaming?: boolean;
+  onSend?: () => void;
+  onSteer?: () => void;
 }) {
   const input = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(initial);
   return (
-    <ChatComposer
+    <ComposerEditor
       input={input}
       draft={draft}
       error=""
       busy={false}
-      streaming={false}
+      streaming={streaming}
+      onSteer={onSteer}
+      sendDisabled={sendDisabled}
       sessionKey={sessionKey}
       history={['Older prompt', 'Newer prompt']}
       commands={[
@@ -40,7 +50,7 @@ function Fixture({
       ]}
       onDraftChange={setDraft}
       onInsertMention={attachSource}
-      onSend={() => setDraft('')}
+      onSend={onSend ?? (() => setDraft(''))}
       onStop={() => {}}
     />
   );
@@ -210,11 +220,15 @@ it('searches and previews history, cancels to the draft, and applies a selected 
     expect(field.textContent).toBe('Newer prompt');
     await act(async () => change(search(), 'older'));
     expect(field.textContent).toBe('Older prompt');
+    const editableOnFocus = vi.fn(() => field.getAttribute('contenteditable'));
+    field.addEventListener('focus', editableOnFocus, { once: true });
     await act(async () => {
       press(search(), 'Escape');
     });
     expect(field.textContent).toBe('');
     expect(document.activeElement).toBe(field);
+    expect(document.getSelection()?.anchorNode).toBe(field);
+    expect(editableOnFocus).toHaveReturnedWith('true');
 
     await act(async () => {
       press(field, 'ArrowUp', { shiftKey: true });
@@ -226,6 +240,74 @@ it('searches and previews history, cancels to the draft, and applies a selected 
     expect(getComposerSelection(field).start).toBe('Newer prompt'.length);
     expect(document.activeElement).toBe(field);
     expect(search()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('converts a native beforeinput paragraph into a soft line break', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const execCommand = vi.fn(() => true);
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+  try {
+    await act(async () => root.render(<Fixture />));
+    const field = host.querySelector('[data-chat-editor]')!;
+    const event = new InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      inputType: 'insertParagraph',
+    });
+    expect(field.dispatchEvent(event)).toBe(false);
+    expect(execCommand).toHaveBeenCalledWith('insertLineBreak');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Reflect.deleteProperty(document, 'execCommand');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('respects disabled delivery and keeps IME Enter from sending', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const send = vi.fn();
+  try {
+    await act(async () => root.render(<Fixture initial="Draft" sendDisabled onSend={send} />));
+    const field = host.querySelector<HTMLElement>('[data-chat-editor]')!;
+    act(() => {
+      field.focus();
+      press(field, 'Enter');
+    });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => root.render(<Fixture initial="Draft" onSend={send} />));
+    act(() => {
+      press(field, 'Enter', { isComposing: true });
+      // WebKit can send the candidate-confirming Enter after compositionend.
+      const candidateEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(candidateEnter, 'keyCode', { value: 229 });
+      expect(field.dispatchEvent(candidateEnter)).toBe(true);
+      press(field, 'Enter', { repeat: true });
+    });
+    expect(send).not.toHaveBeenCalled();
+    act(() => press(field, 'Enter'));
+    expect(send).toHaveBeenCalledOnce();
+
+    const steer = vi.fn();
+    await act(async () =>
+      root.render(<Fixture initial="Draft" streaming onSend={send} onSteer={steer} />)
+    );
+    act(() => press(field, 'Enter', { metaKey: true }));
+    expect(steer).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
     host.remove();
