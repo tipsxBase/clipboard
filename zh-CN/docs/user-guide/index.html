@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">使用指南 | Clipo</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"><meta data-rh="true" property="og:locale" content="zh_CN"><meta data-rh="true" property="og:locale:alternate" content="en"><meta data-rh="true" name="docusaurus_locale" content="zh-CN"><meta data-rh="true" name="docsearch:language" content="zh-CN"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="使用指南 | Clipo"><meta data-rh="true" name="description" content="基础操作"><meta data-rh="true" property="og:description" content="基础操作"><link data-rh="true" rel="icon" href="/clipboard/zh-CN/img/logo.svg"><link data-rh="true" rel="canonical" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/user-guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide" hreflang="zh-CN"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/user-guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"使用指南","item":"https://tipsxBase.github.io/clipboard/zh-CN/docs/user-guide"}]}</script><link rel="stylesheet" href="/clipboard/zh-CN/assets/css/styles.9960f780.css">
-<script src="/clipboard/zh-CN/assets/js/runtime~main.e6ef7dbd.js" defer="defer"></script>
+<script src="/clipboard/zh-CN/assets/js/runtime~main.88ced8e8.js" defer="defer"></script>
 <script src="/clipboard/zh-CN/assets/js/main.546fe23b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -31,6 +31,7 @@
 <p>知识库支持 Markdown 文章。在排版模式粘贴 Markdown 可直接渲染，也可用 Monaco 源码模式编辑。文章摘要可以用已配置的模型生成。</p>
 <p>从知识库侧栏新建、编辑或删除分组。弹窗随窗口宽度缩小，只能删除空分组。</p>
 <p>对话由 Clipo 内置的 OpenCode 驱动，模型和提供商在 Clipo 设置中选择。内置的「查找并核实资料」和「整理资料入库」技能可以辅助查找来源和整理笔记。会话保存在 Clipo 私有的 SQLite 数据库中。模型请求及随请求发送的上下文（包括附件）会发给已配置的模型提供商。</p>
+<p>助手会直接回答普通问题。只有当你明确要求查知识库或剪贴板历史、附上 Clipo 来源，或追问当前会话里已检索到的结果时，助手才会按需查询本地资料。如果你说「帮我找一下上次那个地址」但没说明来源，助手会先问要查哪里。</p>
 <h4 class="anchor anchorTargetStickyNavbar_yFIk" id="编写消息和管理会话">编写消息和管理会话<a href="#编写消息和管理会话" class="hash-link" aria-label="编写消息和管理会话的直接链接" title="编写消息和管理会话的直接链接" translate="no">​</a></h4>
 <ul>
 <li class="">按 <code>Enter</code> 发送，按 <code>Shift+Enter</code> 换行。回复进行时，<code>Enter</code> 将草稿加入队列，macOS 上的 <code>Cmd+Enter</code> 或 Windows 和 Linux 上的 <code>Ctrl+Enter</code> 将草稿作为对当前回复的追加指引发送。来源、引用和附件卡片显示在输入框内的正文上方。</li>
