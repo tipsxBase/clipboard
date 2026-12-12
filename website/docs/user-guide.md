@@ -33,6 +33,8 @@ Use the knowledge sidebar to create, edit, or delete groups. The dialogs fit wit
 
 **Chat** runs through the OpenCode bundled with Clipo. Choose the provider and model in Clipo Settings. The built-in skills help find and verify sources or organize material into the knowledge base. OpenCode sessions are saved in Clipo's private SQLite storage. Model requests and any context you send, including attachments, go to the configured provider.
 
+The assistant answers general questions directly. It searches local records when you explicitly ask it to use the knowledge base or clipboard history, attach a Clipo source, or follow up on results already retrieved in the conversation. If a request such as “Find that address from last time” leaves the source unclear, the assistant asks where to look before searching.
+
 #### Compose and manage a conversation
 
 - Press `Enter` to send or `Shift+Enter` to insert a line break. While a response is running, `Enter` queues your draft and `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux sends it as guidance for the running response. Source, quote, and attachment cards appear above the text inside the composer.

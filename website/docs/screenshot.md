@@ -21,7 +21,9 @@ Press **Cmd+Shift+S** on macOS or **Ctrl+Shift+S** on Windows and Linux, or use 
 
 ## Screen recording
 
-If **Record screen** is offered, choose it and select an area on one display. Start recording from the selection toolbar, then stop from the recording controls. Review the recording before saving. Availability depends on the platform and its capture APIs.
+If **Record screen** is offered, choose it and select an area on one display. Start from the selection toolbar. Clipo prepares the recorder during the three-second countdown. Use **Cancel** or **Esc** to return to the selection, or **Skip** to request recording immediately.
+
+If the capture system still needs time when the countdown ends, Clipo shows **Starting recording…**. The red dot and timer appear once the capture system confirms recording has begun. Stop from the recording controls, then review the recording before saving. Availability depends on the platform and its capture APIs.
 
 ## macOS permissions
 
@@ -31,6 +33,6 @@ Enable **Clipo** in **System Settings → Privacy & Security → Screen & System
 
 Clipo freezes screens before showing the capture overlay. On macOS, it reuses prepared overlay windows, skips AppKit's appearance animation and keeps a native preview visible while the WebView presents its first frame. Dismissing a capture started in another app hands focus back to that app. Temporary frames are kept in the system temporary directory and cleared at the end of the capture. If a capture overlay misses its readiness deadline, Clipo retries just that overlay using the same frozen image. On macOS, the retry can reveal the native preview while the WebView restarts. An overlay that still fails is discarded so the next capture can create a fresh one.
 
-Automated checks cover frame readiness, overlay reuse, annotation editing, and scrolling stitch behavior. Run desktop acceptance checks on single and multiple displays, including a Retina display, a fullscreen source app, and repeated keyboard starts and cancellations. Check the first visible frame for flicker and confirm the original app regains focus. These compositor checks need an authorized desktop session.
+Automated checks cover frame readiness, overlay reuse, annotation editing, scrolling stitch behavior, and the recording countdown and startup states. Run desktop acceptance checks on single and multiple displays, including a Retina display, a fullscreen source app, and repeated keyboard starts and cancellations. For recording, check regular countdown, Skip, and cancellation, and confirm the first video frame is free of the selection overlay and recording controls. These compositor checks need an authorized desktop session.
 
 For clipboard, knowledge and chat features, see the [User Guide](./user-guide.md).

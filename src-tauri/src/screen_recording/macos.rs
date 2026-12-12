@@ -155,12 +155,13 @@ pub(super) fn record(
     region: CaptureRegion,
     path: &Path,
     actions: Receiver<RecordingAction>,
+    wait_to_start: impl FnMut() -> Option<CaptureRegion>,
     update: impl Fn(RecordingUpdate),
 ) -> Result<(), String> {
     if !available() {
         return Err("Screen recording requires macOS 15 or later.".into());
     }
-    autoreleasepool(|_| record_in_pool(region, path, actions, update))
+    autoreleasepool(|_| record_in_pool(region, path, actions, wait_to_start, update))
 }
 
 // SCShareableContent is a read-only snapshot. Only move its retained ownership from
@@ -168,7 +169,7 @@ pub(super) fn record(
 struct ShareableContent(Retained<AnyObject>);
 unsafe impl Send for ShareableContent {}
 
-fn shareable_content() -> Result<ShareableContent, String> {
+fn shareable_content(include_hidden: bool) -> Result<ShareableContent, String> {
     let class = screen_capture_class(c"SCShareableContent")?;
     let (sender, receiver) = mpsc::channel();
     let completion = RcBlock::new(move |content: *mut AnyObject, error: *mut NSError| {
@@ -187,7 +188,16 @@ fn shareable_content() -> Result<ShareableContent, String> {
         let _ = sender.send(result);
     });
     unsafe {
-        let _: () = msg_send![class, getShareableContentWithCompletionHandler: &*completion];
+        if include_hidden {
+            let _: () = msg_send![
+                class,
+                getShareableContentExcludingDesktopWindows: false,
+                onScreenWindowsOnly: false,
+                completionHandler: &*completion
+            ];
+        } else {
+            let _: () = msg_send![class, getShareableContentWithCompletionHandler: &*completion];
+        }
     }
     receiver
         .recv_timeout(CALLBACK_TIMEOUT)
@@ -239,10 +249,29 @@ fn record_in_pool(
     region: CaptureRegion,
     path: &Path,
     actions: Receiver<RecordingAction>,
+    mut wait_to_start: impl FnMut() -> Option<CaptureRegion>,
     update: impl Fn(RecordingUpdate),
 ) -> Result<(), String> {
-    let filter = content_filter(&region)?;
-    let configuration = stream_configuration(&region)?;
+    let configuration = stream_configuration(&region);
+    let prepared_filter = if region.control_window_id.is_some() {
+        let ShareableContent(content) = shareable_content(true)?;
+        content_filter(&region, &content)?
+    } else {
+        None
+    };
+    // ScreenCaptureKit can omit the controls while their window is hidden.
+    let mut filter_region = region;
+    let mut filter = match prepared_filter {
+        Some(filter) => filter,
+        None => {
+            let Some(activated) = wait_to_start() else {
+                return Ok(());
+            };
+            filter_region = activated;
+            visible_content_filter(&activated)?
+        }
+    };
+    let configuration = configuration?;
     let mut segments = Vec::new();
     loop {
         let segment = path.with_file_name(format!("recording-part-{}.mp4", segments.len()));
@@ -251,11 +280,32 @@ fn record_in_pool(
         } else {
             RecordingUpdate::Resumed
         };
+        let mut activated_region = None;
         let action = autoreleasepool(|_| {
-            record_segment(&filter, &configuration, &segment, &actions, || {
-                update(on_start)
-            })
+            record_segment(
+                &filter,
+                &configuration,
+                &segment,
+                &actions,
+                || {
+                    activated_region = wait_to_start();
+                    activated_region.is_some_and(|active| {
+                        active.control_window_id == filter_region.control_window_id
+                    })
+                },
+                || update(on_start),
+            )
         })?;
+        let Some(action) = action else {
+            let Some(activated) = activated_region else {
+                return Ok(());
+            };
+            // If AppKit assigned a different ID when showing the controls, rebuild the
+            // filter before the stream can capture a frame.
+            filter_region = activated;
+            filter = visible_content_filter(&activated)?;
+            continue;
+        };
         segments.push(segment);
         if matches!(action, RecordingAction::Stop) {
             break;
@@ -268,15 +318,25 @@ fn record_in_pool(
     finish_segments(&segments, path)
 }
 
-fn content_filter(region: &CaptureRegion) -> Result<Retained<AnyObject>, String> {
-    let controls_id = region
-        .control_window_id
-        .ok_or_else(|| "The recording controls have no native window ID.".to_string())?;
-    let ShareableContent(content) = shareable_content()?;
+fn visible_content_filter(region: &CaptureRegion) -> Result<Retained<AnyObject>, String> {
+    if region.control_window_id.is_none() {
+        return Err("The recording controls have no native window ID.".into());
+    }
+    let ShareableContent(content) = shareable_content(false)?;
+    content_filter(region, &content)?
+        .ok_or_else(|| "ScreenCaptureKit could not exclude the recording controls.".into())
+}
 
+fn content_filter(
+    region: &CaptureRegion,
+    content: &AnyObject,
+) -> Result<Option<Retained<AnyObject>>, String> {
+    let Some(controls_id) = region.control_window_id else {
+        return Ok(None);
+    };
     // The dynamic classes and selector signatures below match the ScreenCaptureKit SDK.
     unsafe {
-        let displays: Retained<NSArray<AnyObject>> = msg_send![&*content, displays];
+        let displays: Retained<NSArray<AnyObject>> = msg_send![content, displays];
         let display = displays
             .iter()
             .find(|display| {
@@ -284,24 +344,21 @@ fn content_filter(region: &CaptureRegion) -> Result<Retained<AnyObject>, String>
                 id == region.display_id
             })
             .ok_or_else(|| "The selected display is no longer available.".to_string())?;
-        let windows: Retained<NSArray<AnyObject>> = msg_send![&*content, windows];
+        let windows: Retained<NSArray<AnyObject>> = msg_send![content, windows];
         let pid = std::process::id() as libc::pid_t;
-        let controls = windows
-            .iter()
-            .find(|window| {
-                let id: u32 = msg_send![window, windowID];
-                if id != controls_id {
-                    return false;
-                }
-                let owner: Option<Retained<AnyObject>> = msg_send![window, owningApplication];
-                owner.is_some_and(|owner| {
-                    let owner_pid: libc::pid_t = msg_send![&*owner, processID];
-                    owner_pid == pid
-                })
+        let Some(controls) = windows.iter().find(|window| {
+            let id: u32 = msg_send![window, windowID];
+            if id != controls_id {
+                return false;
+            }
+            let owner: Option<Retained<AnyObject>> = msg_send![window, owningApplication];
+            owner.is_some_and(|owner| {
+                let owner_pid: libc::pid_t = msg_send![&*owner, processID];
+                owner_pid == pid
             })
-            .ok_or_else(|| {
-                "ScreenCaptureKit could not exclude the recording controls.".to_string()
-            })?;
+        }) else {
+            return Ok(None);
+        };
         let excluded = NSArray::from_slice(&[&*controls]);
 
         let filter_class = screen_capture_class(c"SCContentFilter")?;
@@ -311,7 +368,9 @@ fn content_filter(region: &CaptureRegion) -> Result<Retained<AnyObject>, String>
             initWithDisplay: &*display,
             excludingWindows: &*excluded
         ];
-        filter.ok_or_else(|| "Could not create the screen recording filter.".to_string())
+        filter
+            .map(Some)
+            .ok_or_else(|| "Could not create the screen recording filter.".to_string())
     }
 }
 
@@ -320,8 +379,9 @@ fn record_segment(
     configuration: &AnyObject,
     path: &Path,
     actions: &Receiver<RecordingAction>,
+    start_capture: impl FnOnce() -> bool,
     started: impl FnOnce(),
-) -> Result<RecordingAction, String> {
+) -> Result<Option<RecordingAction>, String> {
     let url = NSURL::from_file_path(path)
         .ok_or_else(|| "The screen recording output path is invalid.".to_string())?;
     let (events, incoming) = mpsc::channel();
@@ -371,6 +431,9 @@ fn record_segment(
         (stream, output)
     };
 
+    if !start_capture() {
+        return Ok(None);
+    }
     let start = RcBlock::new(move |error: *mut NSError| {
         if let Some(error) = unsafe { error.as_ref() } {
             let _ = events.send(RecordingEvent::CaptureFailed(format!(
@@ -398,7 +461,7 @@ fn record_segment(
     if metadata.len() == 0 {
         return Err("The recorder produced an empty video segment.".into());
     }
-    Ok(action)
+    Ok(Some(action))
 }
 
 fn wait_until_started(incoming: &Receiver<RecordingEvent>) -> Result<(), String> {
@@ -710,9 +773,13 @@ mod tests {
     #[test]
     fn missing_controls_window_id_prevents_recording_start() {
         let (_stop_signal, stop) = mpsc::channel();
-        let error = record_in_pool(retina_region(), Path::new("capture.mp4"), stop, |_| {
-            panic!("recording started without a known controls window");
-        })
+        let error = record_in_pool(
+            retina_region(),
+            Path::new("capture.mp4"),
+            stop,
+            || Some(retina_region()),
+            |_| panic!("recording started without a known controls window"),
+        )
         .unwrap_err();
         assert_eq!(error, "The recording controls have no native window ID.");
     }

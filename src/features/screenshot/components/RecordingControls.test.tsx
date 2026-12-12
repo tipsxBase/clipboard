@@ -9,6 +9,35 @@ import RecordingControls from './RecordingControls';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
+it('shows no recording timer or red indicator until native recording is confirmed', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let recording = false;
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async () =>
+      recording ? { stage: 'recording', elapsed_ms: 0 } : { stage: 'starting' }
+    );
+
+  try {
+    await act(async () => root.render(<RecordingControls />));
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('screenshot.recordingStarting');
+    expect(host.querySelector('[role="timer"]')).toBeNull();
+    expect(host.querySelector('span.bg-red-500')).toBeNull();
+    recording = true;
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe('00:00');
+    expect(host.querySelector('span.bg-red-500')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows elapsed time, waits for the video to finish, and allows retrying Save As', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();

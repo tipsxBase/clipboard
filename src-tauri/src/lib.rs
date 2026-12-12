@@ -484,6 +484,8 @@ pub fn run() {
             close_capture,
             get_capture_data,
             screen_recording::screen_recording_available,
+            screen_recording::prepare_screen_recording,
+            screen_recording::cancel_screen_recording_preparation,
             screen_recording::start_screen_recording,
             screen_recording::get_screen_recording_status,
             screen_recording::stop_screen_recording,

@@ -521,6 +521,7 @@ pub(super) fn record(
     region: CaptureRegion,
     path: &Path,
     actions: Receiver<RecordingAction>,
+    mut wait_to_start: impl FnMut() -> Option<CaptureRegion>,
     update: impl Fn(RecordingUpdate),
 ) -> Result<(), String> {
     let _apartment = ComApartment::initialize()
@@ -565,6 +566,9 @@ pub(super) fn record(
                 crop.width, crop.height
             )
         })?;
+        if wait_to_start().is_none() {
+            return Ok(());
+        }
         let mut source = Some(CaptureSource::start(&graphics_device, &item, size)?);
         let mut capture_start = Instant::now();
         let mut timeline = RecordingTimeline::default();

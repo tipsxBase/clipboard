@@ -234,10 +234,10 @@ export function ClipboardSidebar({
           if (!open && !pending.current) setDeleting(undefined);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="w-[min(20rem,calc(100%-2rem))]">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('collections.deleteConfirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogDescription className="wrap-anywhere">
               {t('collections.deleteConfirmDescription', { name: deleting?.name })}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -246,7 +246,7 @@ export function ClipboardSidebar({
               {t('collections.deleteFailed')}
             </p>
           )}
-          <AlertDialogFooter>
+          <AlertDialogFooter className="flex-row flex-wrap justify-end py-3">
             <AlertDialogCancel disabled={busy}>{t('settings.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"

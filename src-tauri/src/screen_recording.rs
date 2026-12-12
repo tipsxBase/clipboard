@@ -71,6 +71,20 @@ mod tests {
     }
 
     #[test]
+    fn recording_clock_starts_only_after_the_committed_recorder_reports_started() {
+        let mut phase = Phase::Preparing(Preparation::Building);
+        apply_recording_update(&mut phase, RecordingUpdate::Started);
+        assert!(matches!(phase, Phase::Preparing(_)));
+        phase = Phase::Starting;
+        assert!(matches!(phase, Phase::Starting));
+        apply_recording_update(&mut phase, RecordingUpdate::Started);
+        assert!(matches!(
+            phase,
+            Phase::Recording(clock) if clock.accumulated == Duration::ZERO
+        ));
+    }
+
+    #[test]
     fn failed_save_keeps_an_existing_destination_and_can_be_retried() {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("recording.mp4");
@@ -129,6 +143,7 @@ mod platform {
         _: CaptureRegion,
         _: &Path,
         _: mpsc::Receiver<RecordingAction>,
+        _: impl FnMut() -> Option<CaptureRegion>,
         _: impl Fn(RecordingUpdate),
     ) -> Result<(), String> {
         Err("Screen recording is unavailable on this platform".into())
@@ -203,6 +218,8 @@ impl CaptureRegion {
 pub(crate) struct RecordingControl(Mutex<Option<Arc<Session>>>);
 
 struct Session {
+    preparation_id: String,
+    owner: String,
     directory: tempfile::TempDir,
     actions: mpsc::Sender<RecordingAction>,
     phase: Mutex<Phase>,
@@ -240,6 +257,7 @@ impl RecordingClock {
 }
 
 enum Phase {
+    Preparing(Preparation),
     Starting,
     Recording(RecordingClock),
     Pausing(Duration),
@@ -249,6 +267,26 @@ enum Phase {
     Ready,
     Saving,
     Failed(String),
+}
+
+enum Preparation {
+    Building,
+    Ready(PreparedRecording),
+    Cancelled,
+}
+
+struct PreparedRecording {
+    start: mpsc::Sender<ActivatedRecording>,
+    crop: CaptureRegion,
+    screen: Bounds,
+    work_area: Bounds,
+    selection: Bounds,
+    scale: f64,
+}
+
+struct ActivatedRecording {
+    crop: CaptureRegion,
+    decorations: SelectionDecorations,
 }
 
 #[derive(Serialize)]
@@ -279,11 +317,18 @@ fn recording_session(window: &WebviewWindow) -> Result<Arc<Session>, String> {
 }
 
 pub(crate) fn show_controls(app: &tauri::AppHandle) -> bool {
-    let active = app
+    let session = app
         .state::<RecordingControl>()
         .0
         .lock()
-        .is_ok_and(|slot| slot.is_some());
+        .ok()
+        .and_then(|slot| slot.clone());
+    let active = session.is_some_and(|session| {
+        session
+            .phase
+            .lock()
+            .is_ok_and(|phase| !matches!(*phase, Phase::Preparing(_)))
+    });
     if active {
         if let Some(window) = app
             .get_webview_window(PREVIEW_LABEL)
@@ -303,72 +348,120 @@ pub(crate) fn screen_recording_available(window: WebviewWindow) -> bool {
 }
 
 #[tauri::command]
-pub(crate) async fn start_screen_recording(
+pub(crate) async fn prepare_screen_recording(
     window: WebviewWindow,
     state: State<'_, AppState>,
     screen_id: u32,
     region: RecordingSelection,
-) -> Result<(), String> {
+) -> Result<String, String> {
     if !window.label().starts_with("screenshot_") || !platform::available() {
         return Err("Screen recording is unavailable".into());
     }
-    let display = state
-        .current_captures
-        .lock()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .and_then(|captures| captures.iter().find(|capture| capture.id == screen_id))
-        .filter(|capture| window.label() == format!("screenshot_{}", capture.id))
-        .cloned()
-        .ok_or_else(|| "The selected display is no longer available".to_string())?;
-    let crop = CaptureRegion::new(&display, region.x, region.y, region.width, region.height)?;
     let app = window.app_handle().clone();
     let controls = app.state::<RecordingControl>();
     let (actions, action_rx) = mpsc::channel();
+    let (start, start_rx) = mpsc::channel();
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    let directory = tempfile::Builder::new()
+        .prefix("clipo-recording-")
+        .tempdir_in(cache)
+        .map_err(|e| e.to_string())?;
     let session = Arc::new(Session {
-        directory: tempfile::Builder::new()
-            .prefix("clipo-recording-")
-            .tempdir_in(cache)
-            .map_err(|e| e.to_string())?,
+        preparation_id: directory
+            .path()
+            .file_name()
+            .ok_or("Invalid recording directory")?
+            .to_string_lossy()
+            .into_owned(),
+        owner: window.label().to_owned(),
+        directory,
         actions,
-        phase: Mutex::new(Phase::Starting),
+        phase: Mutex::new(Phase::Preparing(Preparation::Building)),
     });
-    {
+    let (display, crop) = {
+        let captures = state.current_captures.lock().map_err(|e| e.to_string())?;
+        let display = captures
+            .as_ref()
+            .and_then(|captures| captures.iter().find(|capture| capture.id == screen_id))
+            .filter(|capture| window.label() == format!("screenshot_{}", capture.id))
+            .cloned()
+            .ok_or("The selected display is no longer available")?;
+        let crop = CaptureRegion::new(&display, region.x, region.y, region.width, region.height)?;
         let mut slot = controls.0.lock().map_err(|e| e.to_string())?;
         if slot.is_some() {
             return Err("A screen recording is already active".into());
         }
         *slot = Some(session.clone());
-    }
-
-    let (crop, decorations) = match prepare_recording(&app, state, &window, &display, crop).await {
-        Ok(result) => result,
-        Err(error) => {
-            if let Some(controls_window) = app.get_webview_window(CONTROLS_LABEL) {
-                let _ = controls_window.destroy();
-            }
-            if let Ok(mut slot) = controls.0.lock() {
-                *slot = None;
-            }
-            return Err(error);
-        }
+        (display, crop)
     };
 
+    let prepared = async {
+        let prepared = prepare_recording(&app, &display, crop, start).await?;
+        let mut phase = session.phase.lock().map_err(|e| e.to_string())?;
+        if !matches!(*phase, Phase::Preparing(Preparation::Building)) {
+            return Err("The recording selection was closed".into());
+        }
+        let crop = prepared.crop;
+        *phase = Phase::Preparing(Preparation::Ready(prepared));
+        Ok::<_, String>(crop)
+    }
+    .await;
+    match prepared {
+        Ok(crop) => {
+            spawn_recording_worker(app.clone(), session.clone(), crop, action_rx, start_rx);
+            Ok(session.preparation_id.clone())
+        }
+        Err(error) => {
+            release_recording_startup(&app);
+            Err(error)
+        }
+    }
+}
+
+fn release_recording_startup(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(CONTROLS_LABEL) {
+        let _ = window.destroy();
+    }
+    if let Ok(mut slot) = app.state::<RecordingControl>().0.lock() {
+        *slot = None;
+    }
+}
+
+fn spawn_recording_worker(
+    app: tauri::AppHandle,
+    session: Arc<Session>,
+    crop: CaptureRegion,
+    action_rx: mpsc::Receiver<RecordingAction>,
+    start_rx: mpsc::Receiver<ActivatedRecording>,
+) {
     tauri::async_runtime::spawn_blocking(move || {
-        // Give the compositor time to remove the frozen picker and its countdown.
-        std::thread::sleep(Duration::from_millis(120));
+        let mut gate = Some(start_rx);
+        let mut activated = None;
+        let mut wait_to_start = || {
+            if let Some(receiver) = gate.take() {
+                activated = receiver.recv().ok();
+                if activated.is_some() {
+                    // Let the compositor remove the frozen picker before recording any frames.
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+            }
+            activated.as_ref().map(|recording| recording.crop)
+        };
         let path = session.path();
-        let result = std::panic::catch_unwind(|| {
-            platform::record(crop, &path, action_rx, |update| {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            platform::record(crop, &path, action_rx, &mut wait_to_start, |update| {
                 if let Ok(mut phase) = session.phase.lock() {
                     apply_recording_update(&mut phase, update);
                 }
             })
-        })
+        }))
         .unwrap_or_else(|_| Err("The native recorder stopped unexpectedly".into()));
-        drop(decorations);
+        // Show initialization errors through the controls only if the user committed to record.
+        if wait_to_start().is_none() {
+            return;
+        }
+        drop(activated.map(|recording| recording.decorations));
         let ready = {
             let Ok(mut phase) = session.phase.lock() else {
                 return;
@@ -386,6 +479,78 @@ pub(crate) async fn start_screen_recording(
             }
         }
     });
+}
+
+#[tauri::command]
+pub(crate) fn cancel_screen_recording_preparation(window: WebviewWindow, preparation_id: String) {
+    cancel_recording_preparation(window.app_handle(), Some((window.label(), &preparation_id)));
+}
+
+pub(crate) fn cancel_recording_preparation(app: &tauri::AppHandle, owner: Option<(&str, &str)>) {
+    let Some(session) = startup_session(app, owner) else {
+        return;
+    };
+    let ready = {
+        let Ok(mut phase) = session.phase.lock() else {
+            return;
+        };
+        let Phase::Preparing(preparation) = &mut *phase else {
+            return;
+        };
+        matches!(
+            std::mem::replace(preparation, Preparation::Cancelled),
+            Preparation::Ready(_)
+        )
+    };
+    if ready {
+        release_recording_startup(app);
+    }
+}
+
+fn startup_session(app: &tauri::AppHandle, owner: Option<(&str, &str)>) -> Option<Arc<Session>> {
+    app.state::<RecordingControl>()
+        .0
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|session| {
+            owner.is_none_or(|(label, id)| session.owner == label && session.preparation_id == id)
+        })
+        .cloned()
+}
+
+#[tauri::command]
+pub(crate) async fn start_screen_recording(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    preparation_id: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    let session = startup_session(app, Some((window.label(), &preparation_id)))
+        .ok_or("The recording selection is no longer available")?;
+    let prepared = {
+        let mut phase = session.phase.lock().map_err(|e| e.to_string())?;
+        let Phase::Preparing(preparation @ Preparation::Ready(_)) = &mut *phase else {
+            return Err("There is no prepared recording to start".into());
+        };
+        let Preparation::Ready(prepared) = std::mem::replace(preparation, Preparation::Cancelled)
+        else {
+            unreachable!();
+        };
+        *phase = Phase::Starting;
+        prepared
+    };
+    let activated = match activate_recording(app, state, &window, &prepared).await {
+        Ok(activated) => activated,
+        Err(error) => {
+            release_recording_startup(app);
+            return Err(error);
+        }
+    };
+    if prepared.start.send(activated).is_err() {
+        let mut phase = session.phase.lock().map_err(|e| e.to_string())?;
+        *phase = Phase::Failed("The native recorder stopped before recording began".into());
+    }
     Ok(())
 }
 
@@ -399,11 +564,10 @@ pub(crate) struct RecordingSelection {
 
 async fn prepare_recording(
     app: &tauri::AppHandle,
-    state: State<'_, AppState>,
-    owner: &WebviewWindow,
     display: &CaptureResult,
     crop: CaptureRegion,
-) -> Result<(CaptureRegion, SelectionDecorations), String> {
+    start: mpsc::Sender<ActivatedRecording>,
+) -> Result<PreparedRecording, String> {
     let controls = WebviewWindowBuilder::new(app, CONTROLS_LABEL, tauri::WebviewUrl::default())
         .title("Clipo Recording")
         .inner_size(CONTROLS_WIDTH, CONTROLS_HEIGHT)
@@ -438,17 +602,41 @@ async fn prepare_recording(
     let position = recording_controls_bounds(work_area, selection, scale)
         .ok_or("There is not enough room for the recording controls")?;
     position_controls(&controls, position).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let crop = CaptureRegion {
+        control_window_id: native_window_number(&controls).await.ok(),
+        ..crop
+    };
+    Ok(PreparedRecording {
+        start,
+        crop,
+        screen,
+        work_area,
+        selection,
+        scale,
+    })
+}
+
+async fn activate_recording(
+    app: &tauri::AppHandle,
+    state: State<'_, AppState>,
+    owner: &WebviewWindow,
+    prepared: &PreparedRecording,
+) -> Result<ActivatedRecording, String> {
+    let controls = app
+        .get_webview_window(CONTROLS_LABEL)
+        .ok_or("The recording controls are unavailable")?;
     let mask_area = if cfg!(target_os = "macos") {
-        work_area
+        prepared.work_area
     } else {
-        screen
+        prepared.screen
     };
     let decorations = scroll_controls::show_recording_selection(
         app,
-        screen,
+        prepared.screen,
         mask_area,
-        selection,
-        (2.0 * scale).round() as i32,
+        prepared.selection,
+        (2.0 * prepared.scale).round() as i32,
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -462,8 +650,10 @@ async fn prepare_recording(
         #[cfg(target_os = "macos")]
         let crop = CaptureRegion {
             control_window_id: Some(native_window_number(&controls).await?),
-            ..crop
+            ..prepared.crop
         };
+        #[cfg(not(target_os = "macos"))]
+        let crop = prepared.crop;
         Ok::<_, String>(crop)
     };
     let crop = match show.await {
@@ -479,7 +669,7 @@ async fn prepare_recording(
     if let Err(error) = crate::commands::close_capture(app.clone(), state).await {
         log::warn!("Unable to clean up screenshot state before recording: {error}");
     }
-    Ok((crop, decorations))
+    Ok(ActivatedRecording { crop, decorations })
 }
 
 fn show_recording_preview(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -654,7 +844,7 @@ pub(crate) fn get_screen_recording_status(
     let session = recording_session(&window)?;
     let phase = session.phase.lock().map_err(|e| e.to_string())?;
     Ok(match &*phase {
-        Phase::Starting => RecordingStatus::Starting,
+        Phase::Preparing(_) | Phase::Starting => RecordingStatus::Starting,
         Phase::Recording(clock) => RecordingStatus::Recording {
             elapsed_ms: clock.elapsed().as_millis() as u64,
         },

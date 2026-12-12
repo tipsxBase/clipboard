@@ -420,7 +420,7 @@ export function KnowledgeSidebar({
           if (!open && !busy) setForm(undefined);
         }}
       >
-        <DialogContent>
+        <DialogContent className={form?.id ? 'w-sm' : 'w-xs'}>
           <DialogHeader>
             <DialogTitle>{t(form?.id ? 'knowledge.editGroup' : 'knowledge.newGroup')}</DialogTitle>
             <DialogDescription>{t('knowledge.groupNamePlaceholder')}</DialogDescription>
@@ -478,7 +478,7 @@ export function KnowledgeSidebar({
                   {error}
                 </p>
               )}
-              <DialogFooter>
+              <DialogFooter className="flex-row flex-wrap justify-end py-3">
                 <Button
                   type="button"
                   variant="ghost"
@@ -501,10 +501,10 @@ export function KnowledgeSidebar({
           if (!open && !busy) setDeleting(undefined);
         }}
       >
-        <DialogContent>
+        <DialogContent className="w-xs">
           <DialogHeader>
             <DialogTitle>{t('knowledge.deleteGroup')}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-anywhere">
               {deleting?.name} · {t('knowledge.onlyEmptyGroupsCanBeDeleted')}
             </DialogDescription>
           </DialogHeader>
@@ -513,7 +513,7 @@ export function KnowledgeSidebar({
               {error}
             </p>
           )}
-          <DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-end py-3">
             <Button
               type="button"
               variant="ghost"

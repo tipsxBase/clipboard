@@ -90,6 +90,7 @@ beforeEach(() => {
     .mockImplementation(async (command, args) => {
       if (command === 'get_config') return { screenshot_save_action: 'file' };
       if (command === 'screen_recording_available') return recordingAvailable;
+      if (command === 'prepare_screen_recording') return 'prepared-recording';
       if (command === 'get_capture_data') return allCaptures;
       if (command === 'read_capture_frame') {
         const screenId = args && 'screenId' in args ? args.screenId : null;
@@ -722,9 +723,12 @@ it('starts native recording with the selected display-relative crop and keeps sc
   expect(button('screenshot.startRecording')).toBeDefined();
   await act(async () => button('screenshot.startRecording')?.click());
   await act(async () => button('screenshot.skipRecordingCountdown')?.click());
-  expect(invoke).toHaveBeenCalledWith('start_screen_recording', {
+  expect(invoke).toHaveBeenCalledWith('prepare_screen_recording', {
     screenId: 1,
     region: { x: 120, y: 110, width: 300, height: 190 },
+  });
+  expect(invoke).toHaveBeenCalledWith('start_screen_recording', {
+    preparationId: 'prepared-recording',
   });
   expect(invoke).not.toHaveBeenCalledWith('save_captured_image', expect.anything());
 });
@@ -760,7 +764,7 @@ it('sizes a recording region using a preset and direct dimension input', async (
   });
   await act(async () => button('screenshot.startRecording')?.click());
   await act(async () => button('screenshot.skipRecordingCountdown')?.click());
-  expect(invoke).toHaveBeenCalledWith('start_screen_recording', {
+  expect(invoke).toHaveBeenCalledWith('prepare_screen_recording', {
     screenId: 1,
     region: { x: 120, y: 110, width: 400, height: 180 },
   });
@@ -787,6 +791,10 @@ it('counts down at the selection center and starts native capture only at zero',
     expect(countdown?.style.top).toBe('260px');
     const remaining = () => countdown?.querySelector('[role="status"]')?.textContent;
     expect(remaining()).toBe('3');
+    expect(invoke).toHaveBeenCalledWith('prepare_screen_recording', {
+      screenId: 1,
+      region: { x: 100, y: 140, width: 400, height: 240 },
+    });
     for (const expected of ['2', '1']) {
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       expect(remaining()).toBe(expected);
@@ -798,15 +806,96 @@ it('counts down at the selection center and starts native capture only at zero',
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(invoke).not.toHaveBeenCalledWith('start_screen_recording', expect.anything());
     expect(host.querySelector('[aria-label="screenshot.recordingCountdown"]')).toBeNull();
+    expect(invoke).toHaveBeenCalledWith('cancel_screen_recording_preparation', {
+      preparationId: 'prepared-recording',
+    });
     await act(async () => button('screenshot.startRecording')?.click());
     await act(async () => vi.advanceTimersByTimeAsync(2999));
     expect(invoke).not.toHaveBeenCalledWith('start_screen_recording', expect.anything());
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(invoke).toHaveBeenCalledWith('start_screen_recording', {
-      screenId: 1,
-      region: { x: 100, y: 140, width: 400, height: 240 },
+      preparationId: 'prepared-recording',
     });
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('shows starting when the countdown ends while native preparation is pending', async () => {
+  recordingAvailable = true;
+  await showCapture();
+  const native = vi.mocked(invoke);
+  const invokeNormally = native.getMockImplementation()!;
+  let prepare!: (id: string) => void;
+  let completeStart!: () => void;
+  const preparation = new Promise<string>((resolve) => (prepare = resolve));
+  const starting = new Promise<void>((resolve) => (completeStart = resolve));
+  native.mockImplementation((command, args) => {
+    if (command === 'prepare_screen_recording') return preparation as Promise<never>;
+    if (command === 'start_screen_recording') return starting as Promise<never>;
+    return invokeNormally(command, args);
+  });
+  const button = (name: string) =>
+    [...host.querySelectorAll('button')].find((item) => item.textContent === name);
+  await act(async () => button('screenshot.recordingMode')?.click());
+  await act(async () => {
+    pointer('pointerdown', 100, 140);
+    pointer('pointermove', 500, 380);
+    pointer('pointerup', 500, 380);
+  });
+  vi.useFakeTimers();
+  try {
+    await act(async () => button('screenshot.startRecording')?.click());
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(host.textContent).toContain('screenshot.recordingStarting');
+    expect(host.querySelector('[role="timer"]')).toBeNull();
+    expect(native).not.toHaveBeenCalledWith('start_screen_recording', expect.anything());
+    await act(async () => prepare('slow-preparation'));
+    expect(native).toHaveBeenCalledWith('start_screen_recording', {
+      preparationId: 'slow-preparation',
+    });
+    expect(host.textContent).toContain('screenshot.recordingStarting');
+    await act(async () => completeStart());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('releases a cancelled preparation before beginning a replacement countdown', async () => {
+  recordingAvailable = true;
+  await showCapture();
+  const native = vi.mocked(invoke);
+  const invokeNormally = native.getMockImplementation()!;
+  let prepare!: (id: string) => void;
+  const preparation = new Promise<string>((resolve) => (prepare = resolve));
+  const prepareNative = vi.fn().mockReturnValueOnce(preparation).mockResolvedValue('replacement');
+  native.mockImplementation((command, args) =>
+    command === 'prepare_screen_recording' ? prepareNative() : invokeNormally(command, args)
+  );
+  const button = (name: string) =>
+    [...host.querySelectorAll('button')].find((item) => item.textContent === name);
+  await act(async () => button('screenshot.recordingMode')?.click());
+  await act(async () => {
+    pointer('pointerdown', 100, 140);
+    pointer('pointermove', 500, 380);
+    pointer('pointerup', 500, 380);
+  });
+  await act(async () => button('screenshot.startRecording')?.click());
+  await act(async () =>
+    host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  await act(async () => button('screenshot.startRecording')?.click());
+  expect(prepareNative).toHaveBeenCalledTimes(1);
+  await act(async () => prepare('cancelled'));
+  expect(native).toHaveBeenCalledWith('cancel_screen_recording_preparation', {
+    preparationId: 'cancelled',
+  });
+  await act(async () => button('screenshot.skipRecordingCountdown')?.click());
+  expect(prepareNative).toHaveBeenCalledTimes(2);
+  expect(native).not.toHaveBeenCalledWith('start_screen_recording', {
+    preparationId: 'cancelled',
+  });
+  expect(native).toHaveBeenCalledWith('start_screen_recording', {
+    preparationId: 'replacement',
+  });
 });

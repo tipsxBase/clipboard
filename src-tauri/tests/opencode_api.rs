@@ -373,6 +373,8 @@ async fn run_stream_fixture(scenario: StreamFixture) {
         ));
         let data: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         let instructions = data["value"].as_str().unwrap();
+        assert!(instructions.contains("Answer general questions directly"));
+        assert!(instructions.contains("ask which source to use before searching"));
         assert!(instructions.contains("same-name results"));
         assert!(instructions.contains("get_clipboard_text"));
         respond_json(&mut update, "{}");

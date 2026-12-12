@@ -418,6 +418,8 @@ function ScreenshotCaptureSession() {
   const [mode, setMode] = React.useState<CaptureMode>('capture');
   const [recordingAvailable, setRecordingAvailable] = React.useState(false);
   const [recordingCountdown, setRecordingCountdown] = React.useState(false);
+  const recordingPreparationRef = useRef<Promise<string> | null>(null);
+  const recordingCleanupRef = useRef<Promise<void>>(Promise.resolve());
   const [spansDisplays, setSpansDisplays] = React.useState(false);
   const currentScreenIdRef = useRef<number | null>(null);
   const loadedCapturePathRef = useRef<string | null>(null);
@@ -1838,13 +1840,33 @@ function ScreenshotCaptureSession() {
   };
 
   const startRecordingAfterCountdown = useCallback(() => {
+    const preparation = recordingPreparationRef.current;
+    if (!preparation) return;
+    recordingPreparationRef.current = null;
     setRecordingCountdown(false);
+    void runOperation('record', t('screenshot.recordingStarting'), async () => {
+      const preparationId = await preparation;
+      await invoke<void>('start_screen_recording', { preparationId });
+    });
+  }, [runOperation, t]);
+
+  const handleStartRecording = useCallback(() => {
     const selected = currentSelRef.current;
-    if (!selected || !currentCapture || !recordingAvailable || spansDisplaysRef.current) return;
-    if (selected.w * scaleFactor.x < 32 || selected.h * scaleFactor.y < 32) return;
+    if (
+      !selected ||
+      !currentCapture ||
+      !recordingAvailable ||
+      spansDisplaysRef.current ||
+      operationRef.current ||
+      recordingPreparationRef.current ||
+      selected.w * scaleFactor.x < 32 ||
+      selected.h * scaleFactor.y < 32
+    ) {
+      return;
+    }
     const region = desktopSelection(currentCapture, screenshotViewport(), selected);
-    void runOperation('record', t('screenshot.recordingStarting'), () =>
-      invoke<void>('start_screen_recording', {
+    const preparation = recordingCleanupRef.current.then(() =>
+      invoke<string>('prepare_screen_recording', {
         screenId: currentCapture.id,
         region: {
           x: region.x - currentCapture.x,
@@ -1854,18 +1876,38 @@ function ScreenshotCaptureSession() {
         },
       })
     );
-  }, [currentCapture, recordingAvailable, runOperation, scaleFactor.x, scaleFactor.y, t]);
+    recordingPreparationRef.current = preparation;
+    setFeedback(null);
+    setRecordingCountdown(true);
+    void preparation.catch((error: unknown) => {
+      if (recordingPreparationRef.current !== preparation) return;
+      recordingPreparationRef.current = null;
+      setRecordingCountdown(false);
+      setFeedback({
+        kind: 'error',
+        message: `${t('screenshot.operationFailed')}${error instanceof Error ? error.message : String(error)}`,
+      });
+    });
+  }, [currentCapture, recordingAvailable, scaleFactor.x, scaleFactor.y, t]);
 
-  const handleStartRecording = useCallback(() => {
-    const selected = currentSelRef.current;
-    if (!selected || !recordingAvailable || spansDisplaysRef.current || operationRef.current)
-      return;
-    if (selected.w * scaleFactor.x >= 32 && selected.h * scaleFactor.y >= 32) {
-      setRecordingCountdown(true);
-    }
-  }, [recordingAvailable, scaleFactor.x, scaleFactor.y]);
+  const discardRecordingPreparation = useCallback(() => {
+    const preparation = recordingPreparationRef.current;
+    if (!preparation) return;
+    recordingPreparationRef.current = null;
+    recordingCleanupRef.current = preparation
+      .then(
+        (preparationId) => invoke<void>('cancel_screen_recording_preparation', { preparationId }),
+        () => {}
+      )
+      .catch(console.error);
+  }, []);
 
-  const cancelRecordingCountdown = useCallback(() => setRecordingCountdown(false), []);
+  const cancelRecordingCountdown = useCallback(() => {
+    discardRecordingPreparation();
+    setRecordingCountdown(false);
+  }, [discardRecordingPreparation]);
+
+  useEffect(() => discardRecordingPreparation, [discardRecordingPreparation]);
 
   useEffect(() => {
     let disposed = false;

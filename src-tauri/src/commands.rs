@@ -1477,6 +1477,7 @@ pub async fn close_capture(
     else {
         return Ok(());
     };
+    crate::screen_recording::cancel_recording_preparation(&app, None);
     let source_pid = state
         .screenshot_source_pid
         .lock()

@@ -44,7 +44,7 @@ export function KnowledgeGroupPicker({
         if (!open && !saving.current) onCancel();
       }}
     >
-      <DialogContent>
+      <DialogContent className="w-sm">
         <DialogHeader>
           <DialogTitle>{t('knowledge.chooseGroup')}</DialogTitle>
           <DialogDescription>{t('knowledge.chooseGroupDescription')}</DialogDescription>
@@ -82,7 +82,7 @@ export function KnowledgeGroupPicker({
             {t('knowledge.saveFailed')}
           </p>
         )}
-        <DialogFooter>
+        <DialogFooter className="flex-row justify-end py-3">
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
             {t('settings.cancel')}
           </Button>

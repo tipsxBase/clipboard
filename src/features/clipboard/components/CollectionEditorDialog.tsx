@@ -65,7 +65,7 @@ export function CollectionEditorDialog({
         if (!open && !pending.current) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent className={collection ? 'w-sm' : 'w-xs'}>
         <DialogHeader>
           <DialogTitle>
             {t(collection ? 'collections.editCollection' : 'clipboardWorkspace.newCollection')}
@@ -158,7 +158,7 @@ export function CollectionEditorDialog({
               {t(collection ? 'collections.updateFailed' : 'collections.createFailed')}
             </p>
           )}
-          <DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-end py-3">
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
               {t('settings.cancel')}
             </Button>
