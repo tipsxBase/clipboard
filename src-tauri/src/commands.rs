@@ -1225,7 +1225,7 @@ pub(crate) async fn hide_capture_overlays(
         .map_err(|error| error.to_string())
 }
 
-async fn show_capture_overlays(
+pub(crate) async fn show_capture_overlays(
     app: &tauri::AppHandle,
     overlays: Vec<tauri::WebviewWindow>,
     focus: Option<tauri::WebviewWindow>,

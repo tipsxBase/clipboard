@@ -2,6 +2,7 @@ use super::Bounds;
 use std::ffi::c_void;
 
 type Hwnd = *mut c_void;
+const SW_SHOWNOACTIVATE: i32 = 4;
 
 #[link(name = "user32")]
 extern "system" {
@@ -31,6 +32,14 @@ pub(super) struct ScreenMask {
 
 impl ScreenMask {
     pub(super) async fn show(app: &tauri::AppHandle, bounds: Vec<Bounds>) -> tauri::Result<Self> {
+        Self::create(app, bounds, true).await
+    }
+
+    pub(super) async fn prepare(app: &tauri::AppHandle, bounds: Vec<Bounds>) -> tauri::Result<Self> {
+        Self::create(app, bounds, false).await
+    }
+
+    async fn create(app: &tauri::AppHandle, bounds: Vec<Bounds>, visible: bool) -> tauri::Result<Self> {
         let (reply, ready) = tokio::sync::oneshot::channel();
         let app_handle = app.clone();
         app.run_on_main_thread(move || {
@@ -39,6 +48,9 @@ impl ScreenMask {
                 windows: Vec::with_capacity(bounds.len()),
             };
             let result = bounds.into_iter().try_for_each(|bounds| mask.add(bounds));
+            if visible && result.is_ok() {
+                show_windows(&mask.windows);
+            }
             let _ = reply.send(result.map(|()| mask));
         })?;
         ready
@@ -55,7 +67,6 @@ impl ScreenMask {
         const WS_EX_LAYERED: u32 = 0x0008_0000;
         const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
         const LWA_ALPHA: u32 = 2;
-        const SW_SHOWNOACTIVATE: i32 = 4;
         let class: Vec<_> = "STATIC\0".encode_utf16().collect();
         let window = unsafe {
             CreateWindowExW(
@@ -84,8 +95,25 @@ impl ScreenMask {
         if unsafe { SetLayeredWindowAttributes(window, 0, 128, LWA_ALPHA) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
-        unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
         Ok(())
+    }
+
+    pub(super) async fn reveal(&self) -> tauri::Result<()> {
+        let windows = self.windows.clone();
+        let (reply, shown) = tokio::sync::oneshot::channel();
+        self.app.run_on_main_thread(move || {
+            show_windows(&windows);
+            let _ = reply.send(());
+        })?;
+        shown
+            .await
+            .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))
+    }
+}
+
+fn show_windows(windows: &[usize]) {
+    for &window in windows {
+        unsafe { ShowWindow(window as Hwnd, SW_SHOWNOACTIVATE) };
     }
 }
 

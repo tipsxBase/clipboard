@@ -74,6 +74,7 @@ type CaptureMode = keyof typeof captureModeLabels;
 
 type OperationFeedback =
   | { kind: 'progress' | 'error' | 'notice'; message: string }
+  | { kind: 'record_failed'; message: string }
   | { kind: 'scroll_failed'; message: string }
   | { kind: 'partial'; message: string; path: string };
 
@@ -1603,11 +1604,16 @@ function ScreenshotCaptureSession() {
         await task();
       } catch (error) {
         console.error(`Screenshot ${kind} failed:`, error);
+        const detail = error instanceof Error ? error.message : String(error);
+        if (kind === 'record') {
+          setFeedback({ kind: 'record_failed', message: detail });
+          return;
+        }
         const errorPrefix =
           kind === 'save' ? t('screenshot.saveFailed') : t('screenshot.operationFailed');
         setFeedback({
           kind: 'error',
-          message: `${errorPrefix}${error instanceof Error ? error.message : String(error)}`,
+          message: `${errorPrefix}${detail}`,
         });
       } finally {
         operationRef.current = null;
@@ -1884,11 +1890,11 @@ function ScreenshotCaptureSession() {
       recordingPreparationRef.current = null;
       setRecordingCountdown(false);
       setFeedback({
-        kind: 'error',
-        message: `${t('screenshot.operationFailed')}${error instanceof Error ? error.message : String(error)}`,
+        kind: 'record_failed',
+        message: error instanceof Error ? error.message : String(error),
       });
     });
-  }, [currentCapture, recordingAvailable, scaleFactor.x, scaleFactor.y, t]);
+  }, [currentCapture, recordingAvailable, scaleFactor.x, scaleFactor.y]);
 
   const discardRecordingPreparation = useCallback(() => {
     const preparation = recordingPreparationRef.current;
@@ -2246,6 +2252,7 @@ function ScreenshotCaptureSession() {
   const magPos = getMagnifierPosition();
   const sizeInfoPos = getSizeInfoPosition();
   const isBusy = operation !== null;
+  const hasFeedbackError = feedback?.kind === 'error' || feedback?.kind === 'record_failed';
 
   return (
     <div
@@ -2440,12 +2447,25 @@ function ScreenshotCaptureSession() {
       {feedback && !(startingScroll && feedback.kind === 'progress') && (
         <div
           className={`absolute bottom-6 left-1/2 z-[70] max-w-[min(560px,calc(100vw-32px))] -translate-x-1/2 rounded-lg px-4 py-2 text-sm text-white shadow-2xl ${
-            feedback.kind === 'error' ? 'bg-red-600/95' : 'bg-black/85'
+            hasFeedbackError ? 'bg-red-600/95' : 'bg-black/85'
           }`}
           data-no-interaction
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          role={hasFeedbackError ? 'alert' : 'status'}
         >
+          {feedback.kind === 'record_failed' && (
+            <div className="font-medium">{t('screenshot.recordingStartFailed')}</div>
+          )}
           {feedback.message}
+          {feedback.kind === 'record_failed' && (
+            <button
+              type="button"
+              className="mt-1 block rounded px-2 py-1 underline underline-offset-2 hover:bg-white/15 focus-visible:outline-2"
+              onClick={handleStartRecording}
+              disabled={isBusy || recordingCountdown || !selection || mode !== 'record'}
+            >
+              {t('screenshot.retryRecording')}
+            </button>
+          )}
           {feedback.kind === 'partial' && (
             <button
               type="button"

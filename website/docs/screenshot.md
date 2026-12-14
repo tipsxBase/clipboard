@@ -21,9 +21,11 @@ Press **Cmd+Shift+S** on macOS or **Ctrl+Shift+S** on Windows and Linux, or use 
 
 ## Screen recording
 
-If **Record screen** is offered, choose it and select an area on one display. Start from the selection toolbar. Clipo prepares the recorder during the three-second countdown. Use **Cancel** or **Esc** to return to the selection, or **Skip** to request recording immediately.
+If **Record screen** is offered, choose it and select an area on one display. Start from the selection toolbar. During the three-second countdown, Clipo prepares native capture and builds the recording border and mask in the background. When the countdown ends, Clipo shows the prepared decorations, hides the selection overlay, and starts capture. Use **Cancel** or **Esc** to return to the selection, or **Skip** to request recording immediately.
 
 If the capture system still needs time when the countdown ends, Clipo shows **Starting recording…**. The red dot and timer appear once the capture system confirms recording has begun. Stop from the recording controls, then review the recording before saving. Availability depends on the platform and its capture APIs.
+
+If recording fails to start, Clipo returns to the selected area and shows the reason. Select **Retry recording** to start a new countdown with the same selection.
 
 ## macOS permissions
 

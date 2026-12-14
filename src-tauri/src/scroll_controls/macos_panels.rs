@@ -17,20 +17,20 @@ use std::sync::{Arc, Weak};
 
 thread_local! {
     static PANELS: RefCell<Option<Panels>> = const { RefCell::new(None) };
-    static RECORDING_DECORATIONS: RefCell<Vec<Retained<NSPanel>>> = const { RefCell::new(Vec::new()) };
+    static RECORDING_DECORATIONS: RefCell<Vec<(Retained<NSPanel>, NSRect)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) struct SelectionDecorations(tauri::AppHandle);
 
 impl SelectionDecorations {
-    pub(super) async fn show(
+    pub(super) async fn prepare(
         app: &tauri::AppHandle,
         mask: Vec<Bounds>,
         edges: Vec<Bounds>,
     ) -> tauri::Result<Self> {
         let (send, receive) = tokio::sync::oneshot::channel();
         app.run_on_main_thread(move || {
-            let shown = MainThreadMarker::new().is_some_and(|mtm| {
+            let prepared = MainThreadMarker::new().is_some_and(|mtm| {
                 let Some(display) = NSScreen::screens(mtm).firstObject() else {
                     return false;
                 };
@@ -43,22 +43,34 @@ impl SelectionDecorations {
                     .map(|bounds| (bounds, &*black, 0.36))
                     .chain(edges.into_iter().map(|bounds| (bounds, &*blue, 1.0)))
                     .map(|(bounds, color, alpha)| {
-                        let (panel, frame) =
-                            decoration_panel(mtm, bounds, desktop_top, color, alpha);
-                        show_decoration(&panel, frame);
-                        panel
+                        decoration_panel(mtm, bounds, desktop_top, color, alpha)
                     })
                     .collect();
                 RECORDING_DECORATIONS.set(windows);
                 true
             });
-            let _ = send.send(shown);
+            let _ = send.send(prepared);
         })?;
         if receive.await.unwrap_or(false) {
             Ok(Self(app.clone()))
         } else {
-            Err(std::io::Error::other("Could not show the recording selection").into())
+            Err(std::io::Error::other("Could not prepare the recording selection").into())
         }
+    }
+
+    pub(crate) async fn show(&self) -> tauri::Result<()> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.0.run_on_main_thread(move || {
+            RECORDING_DECORATIONS.with_borrow(|windows| {
+                for (panel, frame) in windows {
+                    show_decoration(panel, *frame);
+                }
+            });
+            let _ = send.send(());
+        })?;
+        receive
+            .await
+            .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))
     }
 }
 
@@ -66,7 +78,7 @@ impl Drop for SelectionDecorations {
     fn drop(&mut self) {
         let _ = self.0.run_on_main_thread(|| {
             RECORDING_DECORATIONS.with_borrow_mut(|windows| {
-                for window in windows.drain(..) {
+                for (window, _) in windows.drain(..) {
                     window.close();
                 }
             });

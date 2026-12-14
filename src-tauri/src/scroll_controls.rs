@@ -487,23 +487,23 @@ pub(crate) use macos_panels::SelectionDecorations;
 
 #[cfg(target_os = "windows")]
 pub(crate) struct SelectionDecorations {
-    _mask: windows_mask::ScreenMask,
-    _edges: Vec<ScrollControls>,
+    mask: windows_mask::ScreenMask,
+    edges: Vec<ScrollControls>,
 }
 
 #[cfg(target_os = "windows")]
 impl SelectionDecorations {
-    async fn show(
+    async fn prepare(
         app: &tauri::AppHandle,
         mask: Vec<Bounds>,
         edges: Vec<Bounds>,
     ) -> tauri::Result<Self> {
-        let mask = windows_mask::ScreenMask::show(app, mask).await?;
+        let mask = windows_mask::ScreenMask::prepare(app, mask).await?;
         let edges = edges
             .into_iter()
             .enumerate()
             .map(|(index, bounds)| {
-                ScrollControls::show_at(
+                ScrollControls::prepare_at(
                     app,
                     &format!("screenshot-recording-edge-{index}"),
                     Placement {
@@ -514,17 +514,29 @@ impl SelectionDecorations {
                 )
             })
             .collect::<tauri::Result<_>>()?;
-        Ok(Self {
-            _mask: mask,
-            _edges: edges,
-        })
+        Ok(Self { mask, edges })
+    }
+
+    pub(crate) async fn show(&self) -> tauri::Result<()> {
+        self.mask.reveal().await?;
+        for edge in &self.edges {
+            edge.window.show()?;
+        }
+        Ok(())
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) struct SelectionDecorations;
 
-pub(crate) async fn show_recording_selection(
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+impl SelectionDecorations {
+    pub(crate) async fn show(&self) -> tauri::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) async fn prepare_recording_selection(
     app: &tauri::AppHandle,
     screen: Bounds,
     mask_area: Bounds,
@@ -535,7 +547,7 @@ pub(crate) async fn show_recording_selection(
     {
         let mask = mask_around_selection(mask_area, crop);
         let edges = selection_edges(screen, crop, thickness);
-        SelectionDecorations::show(app, mask, edges).await
+        SelectionDecorations::prepare(app, mask, edges).await
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -751,6 +763,17 @@ impl ScrollControls {
         placement: Placement,
         edge: bool,
     ) -> tauri::Result<Self> {
+        let controls = Self::prepare_at(app, label, placement, edge)?;
+        controls.window.show()?;
+        Ok(controls)
+    }
+
+    fn prepare_at(
+        app: &tauri::AppHandle,
+        label: &str,
+        placement: Placement,
+        edge: bool,
+    ) -> tauri::Result<Self> {
         let bounds = placement.bounds;
         let mut builder = tauri::WebviewWindowBuilder::new(
             app,
@@ -799,7 +822,6 @@ impl ScrollControls {
                 .window
                 .set_size(tauri::LogicalSize::new(width, height))?;
         }
-        controls.window.show()?;
         Ok(controls)
     }
 

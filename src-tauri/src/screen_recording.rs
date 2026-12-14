@@ -277,11 +277,9 @@ enum Preparation {
 
 struct PreparedRecording {
     start: mpsc::Sender<ActivatedRecording>,
+    started: tokio::sync::oneshot::Receiver<Result<(), String>>,
     crop: CaptureRegion,
-    screen: Bounds,
-    work_area: Bounds,
-    selection: Bounds,
-    scale: f64,
+    decorations: SelectionDecorations,
 }
 
 struct ActivatedRecording {
@@ -361,6 +359,7 @@ pub(crate) async fn prepare_screen_recording(
     let controls = app.state::<RecordingControl>();
     let (actions, action_rx) = mpsc::channel();
     let (start, start_rx) = mpsc::channel();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     let directory = tempfile::Builder::new()
@@ -397,21 +396,27 @@ pub(crate) async fn prepare_screen_recording(
     };
 
     let prepared = async {
-        let prepared = prepare_recording(&app, &display, crop, start).await?;
+        let prepared = prepare_recording(&app, &display, crop, start, started_rx, |crop| {
+            spawn_recording_worker(
+                app.clone(),
+                session.clone(),
+                crop,
+                action_rx,
+                start_rx,
+                started_tx,
+            );
+        })
+        .await?;
         let mut phase = session.phase.lock().map_err(|e| e.to_string())?;
         if !matches!(*phase, Phase::Preparing(Preparation::Building)) {
             return Err("The recording selection was closed".into());
         }
-        let crop = prepared.crop;
         *phase = Phase::Preparing(Preparation::Ready(prepared));
-        Ok::<_, String>(crop)
+        Ok::<_, String>(())
     }
     .await;
     match prepared {
-        Ok(crop) => {
-            spawn_recording_worker(app.clone(), session.clone(), crop, action_rx, start_rx);
-            Ok(session.preparation_id.clone())
-        }
+        Ok(()) => Ok(session.preparation_id.clone()),
         Err(error) => {
             release_recording_startup(&app);
             Err(error)
@@ -434,8 +439,10 @@ fn spawn_recording_worker(
     crop: CaptureRegion,
     action_rx: mpsc::Receiver<RecordingAction>,
     start_rx: mpsc::Receiver<ActivatedRecording>,
+    started: tokio::sync::oneshot::Sender<Result<(), String>>,
 ) {
     tauri::async_runtime::spawn_blocking(move || {
+        let started = std::cell::Cell::new(Some(started));
         let mut gate = Some(start_rx);
         let mut activated = None;
         let mut wait_to_start = || {
@@ -454,14 +461,26 @@ fn spawn_recording_worker(
                 if let Ok(mut phase) = session.phase.lock() {
                     apply_recording_update(&mut phase, update);
                 }
+                if matches!(update, RecordingUpdate::Started) {
+                    if let Some(started) = started.take() {
+                        let _ = started.send(Ok(()));
+                    }
+                }
             })
         }))
         .unwrap_or_else(|_| Err("The native recorder stopped unexpectedly".into()));
-        // Show initialization errors through the controls only if the user committed to record.
+        // Wait for the user's start request before reporting preflight failures.
         if wait_to_start().is_none() {
             return;
         }
         drop(activated.map(|recording| recording.decorations));
+        if let Some(started) = started.take() {
+            let error = result
+                .err()
+                .unwrap_or_else(|| "The native recorder stopped before recording began".into());
+            let _ = started.send(Err(error));
+            return;
+        }
         let ready = {
             let Ok(mut phase) = session.phase.lock() else {
                 return;
@@ -540,16 +559,34 @@ pub(crate) async fn start_screen_recording(
         *phase = Phase::Starting;
         prepared
     };
-    let activated = match activate_recording(app, state, &window, &prepared).await {
-        Ok(activated) => activated,
-        Err(error) => {
-            release_recording_startup(app);
-            return Err(error);
+    let overlays = crate::commands::visible_capture_windows(app);
+    let starting = async {
+        let PreparedRecording {
+            start,
+            started,
+            crop,
+            decorations,
+        } = prepared;
+        let activated = activate_recording(app, crop, decorations, &overlays).await?;
+        start
+            .send(activated)
+            .map_err(|_| "The native recorder stopped before recording began".to_string())?;
+        started
+            .await
+            .map_err(|_| "The native recorder stopped before recording began".to_string())?
+    }
+    .await;
+    if let Err(error) = starting {
+        release_recording_startup(app);
+        if let Err(restore_error) =
+            crate::commands::show_capture_overlays(app, overlays, Some(window.clone())).await
+        {
+            log::warn!("Could not restore the recording selection: {restore_error}");
         }
-    };
-    if prepared.start.send(activated).is_err() {
-        let mut phase = session.phase.lock().map_err(|e| e.to_string())?;
-        *phase = Phase::Failed("The native recorder stopped before recording began".into());
+        return Err(error);
+    }
+    if let Err(error) = crate::commands::close_capture(app.clone(), state).await {
+        log::warn!("Unable to clean up screenshot state after recording started: {error}");
     }
     Ok(())
 }
@@ -567,6 +604,8 @@ async fn prepare_recording(
     display: &CaptureResult,
     crop: CaptureRegion,
     start: mpsc::Sender<ActivatedRecording>,
+    started: tokio::sync::oneshot::Receiver<Result<(), String>>,
+    warm_recorder: impl FnOnce(CaptureRegion),
 ) -> Result<PreparedRecording, String> {
     let controls = WebviewWindowBuilder::new(app, CONTROLS_LABEL, tauri::WebviewUrl::default())
         .title("Clipo Recording")
@@ -607,68 +646,49 @@ async fn prepare_recording(
         control_window_id: native_window_number(&controls).await.ok(),
         ..crop
     };
+    // Native initialization can run in parallel with creating the hidden selection windows.
+    warm_recorder(crop);
+    let mask_area = if cfg!(target_os = "macos") {
+        work_area
+    } else {
+        screen
+    };
+    let decorations = scroll_controls::prepare_recording_selection(
+        app,
+        screen,
+        mask_area,
+        selection,
+        (2.0 * scale).round() as i32,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(PreparedRecording {
         start,
+        started,
         crop,
-        screen,
-        work_area,
-        selection,
-        scale,
+        decorations,
     })
 }
 
 async fn activate_recording(
     app: &tauri::AppHandle,
-    state: State<'_, AppState>,
-    owner: &WebviewWindow,
-    prepared: &PreparedRecording,
+    crop: CaptureRegion,
+    decorations: SelectionDecorations,
+    overlays: &[WebviewWindow],
 ) -> Result<ActivatedRecording, String> {
     let controls = app
         .get_webview_window(CONTROLS_LABEL)
         .ok_or("The recording controls are unavailable")?;
-    let mask_area = if cfg!(target_os = "macos") {
-        prepared.work_area
-    } else {
-        prepared.screen
+    decorations.show().await.map_err(|e| e.to_string())?;
+    controls.show().map_err(|e| e.to_string())?;
+    crate::commands::hide_capture_overlays(app, overlays).await?;
+    #[cfg(target_os = "windows")]
+    verify_window_excluded(&controls)?;
+    #[cfg(target_os = "macos")]
+    let crop = CaptureRegion {
+        control_window_id: Some(native_window_number(&controls).await?),
+        ..crop
     };
-    let decorations = scroll_controls::show_recording_selection(
-        app,
-        prepared.screen,
-        mask_area,
-        prepared.selection,
-        (2.0 * prepared.scale).round() as i32,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let overlays = crate::commands::visible_capture_windows(app);
-    let show = async {
-        controls.show().map_err(|e| e.to_string())?;
-        crate::commands::hide_capture_overlays(app, &overlays).await?;
-        #[cfg(target_os = "windows")]
-        verify_window_excluded(&controls)?;
-        #[cfg(target_os = "macos")]
-        let crop = CaptureRegion {
-            control_window_id: Some(native_window_number(&controls).await?),
-            ..prepared.crop
-        };
-        #[cfg(not(target_os = "macos"))]
-        let crop = prepared.crop;
-        Ok::<_, String>(crop)
-    };
-    let crop = match show.await {
-        Ok(crop) => crop,
-        Err(error) => {
-            for overlay in overlays {
-                let _ = overlay.show();
-            }
-            let _ = owner.set_focus();
-            return Err(error);
-        }
-    };
-    if let Err(error) = crate::commands::close_capture(app.clone(), state).await {
-        log::warn!("Unable to clean up screenshot state before recording: {error}");
-    }
     Ok(ActivatedRecording { crop, decorations })
 }
 

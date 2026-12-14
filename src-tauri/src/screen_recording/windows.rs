@@ -466,7 +466,7 @@ struct CaptureSource {
 }
 
 impl CaptureSource {
-    fn start(
+    fn prepare(
         device: &IDirect3DDevice,
         item: &GraphicsCaptureItem,
         size: SizeInt32,
@@ -481,12 +481,13 @@ impl CaptureSource {
         let session = frames
             .CreateCaptureSession(item)
             .map_err(|error| format!("Could not create a Windows recording session: {error}"))?;
-        let source = Self { session, frames };
-        source
-            .session
+        Ok(Self { session, frames })
+    }
+
+    fn start(&self) -> Result<(), String> {
+        self.session
             .StartCapture()
-            .map_err(|error| format!("Could not start Windows screen capture: {error}"))?;
-        Ok(source)
+            .map_err(|error| format!("Could not start Windows screen capture: {error}"))
     }
 
     fn latest_frame(&self) -> Result<Option<Direct3D11CaptureFrame>, String> {
@@ -566,10 +567,12 @@ pub(super) fn record(
                 crop.width, crop.height
             )
         })?;
+        let initial_source = CaptureSource::prepare(&graphics_device, &item, size)?;
         if wait_to_start().is_none() {
             return Ok(());
         }
-        let mut source = Some(CaptureSource::start(&graphics_device, &item, size)?);
+        initial_source.start()?;
+        let mut source = Some(initial_source);
         let mut capture_start = Instant::now();
         let mut timeline = RecordingTimeline::default();
         let mut notification = Some(RecordingUpdate::Started);
@@ -617,7 +620,9 @@ pub(super) fn record(
                                 .to_string());
                         }
                         // A new pool ensures only frames captured after Resume reach the encoder.
-                        source = Some(CaptureSource::start(&graphics_device, &item, size)?);
+                        let resumed_source = CaptureSource::prepare(&graphics_device, &item, size)?;
+                        resumed_source.start()?;
+                        source = Some(resumed_source);
                         capture_start = Instant::now();
                         next_capture = capture_start;
                         notification = Some(RecordingUpdate::Resumed);

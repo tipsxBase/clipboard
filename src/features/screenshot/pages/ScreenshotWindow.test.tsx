@@ -899,3 +899,35 @@ it('releases a cancelled preparation before beginning a replacement countdown', 
     preparationId: 'replacement',
   });
 });
+
+it('keeps the selection and offers a retry when native recording fails to start', async () => {
+  recordingAvailable = true;
+  await showCapture();
+  const native = vi.mocked(invoke);
+  const invokeNormally = native.getMockImplementation()!;
+  const start = vi
+    .fn()
+    .mockRejectedValueOnce('Screen recording permission was denied')
+    .mockResolvedValueOnce(undefined);
+  native.mockImplementation((command, args) =>
+    command === 'start_screen_recording' ? start() : invokeNormally(command, args)
+  );
+  const button = (name: string) =>
+    [...host.querySelectorAll('button')].find((item) => item.textContent === name);
+  await act(async () => button('screenshot.recordingMode')?.click());
+  await act(async () => {
+    pointer('pointerdown', 100, 140);
+    pointer('pointermove', 500, 380);
+    pointer('pointerup', 500, 380);
+  });
+  await act(async () => button('screenshot.startRecording')?.click());
+  await act(async () => button('screenshot.skipRecordingCountdown')?.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'Screen recording permission was denied'
+  );
+  expect(button('screenshot.retryRecording')).toBeDefined();
+  await act(async () => button('screenshot.retryRecording')?.click());
+  await act(async () => button('screenshot.skipRecordingCountdown')?.click());
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
