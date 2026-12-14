@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>画布实验</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #223342;
+      background: #faf9f6;
+      font:
+        15px/1.6 -apple-system,
+        sans-serif;
+    }
+    header {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      gap: 10px;
+      border-bottom: 1px solid #deded9;
+      background: white;
+    }
+    strong {
+      margin-right: auto;
+    }
+    button {
+      border: 1px solid #d5dbda;
+      border-radius: 8px;
+      padding: 7px 12px;
+      background: white;
+      color: inherit;
+      cursor: pointer;
+      font: inherit;
+    }
+    button:hover {
+      background: #edf5f2;
+    }
+    button:first-of-type {
+      background: #166859;
+      color: white;
+      border-color: transparent;
+    }
+    main {
+      height: calc(100vh - 64px);
+      overflow: auto;
+      padding: 24px 40px 260px;
+    }
+    h1 {
+      font-size: 27px;
+      margin: 4px 0 12px;
+    }
+    small {
+      color: #68787b;
+      letter-spacing: 1px;
+    }
+    section {
+      height: 320px;
+      background: #e9eeec;
+      display: grid;
+      place-items: center;
+      border-radius: 10px;
+    }
+    h2 {
+      margin-top: 36px;
+      font-size: 19px;
+    }
+    dialog {
+      border: 0;
+      border-radius: 12px;
+      padding: 24px;
+      color: inherit;
+    }
+    dialog::backdrop {
+      background: #10203755;
+    }
+  </style>
+  <header>
+    <strong>笔记 / 画布实验</strong><button id="expand">展开画布</button
+    ><button id="modal">宿主提示</button><button id="check">自检</button>
+  </header>
+  <main>
+    <small>CLIPO　 /　 P3.0　 ·　 本地模拟数据</small>
+    <h1>设计手记</h1>
+    <p>在网格上拖动绘图。滚动页面观察上下边缘，切换画板后再返回。画布内按 ⌘Z 或 Ctrl+Z 撤销。</p>
+    <section><button>编辑画板一</button></section>
+    <h2>第二张画板</h2>
+    <p>两张画板共用一个原生视图，各自保留笔画。关闭窗口后清空。</p>
+    <section><button>编辑画板二</button></section>
+    <p id="result" role="status"></p>
+  </main>
+  <dialog>
+    <strong>宿主提示</strong>
+    <p>此时画布应完全隐藏。关闭提示后恢复绘图。</p>
+    <form method="dialog"><button>返回笔记</button></form>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const slots = [...document.querySelectorAll('section')];
+    const note = document.querySelector('main'),
+      dialog = document.querySelector('dialog');
+    let seq = 0,
+      slot = 0,
+      expanded = false,
+      blocked = false,
+      queued = false;
+    function update() {
+      const layout = {
+        seq: ++seq,
+        slot,
+        top: Math.round(slots[slot].getBoundingClientRect().top),
+        expanded,
+        hidden: blocked,
+      };
+      return window.__TAURI_INTERNALS__.invoke('place', { layout });
+    }
+    function fail(e) {
+      document.title = 'failed';
+      $('result').textContent = String(e);
+    }
+    function schedule() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        update().catch(fail);
+      });
+    }
+    window.refreshBoard = schedule;
+    slots.forEach(
+      (el, i) =>
+        (el.querySelector('button').onclick = () => {
+          slot = i;
+          schedule();
+        })
+    );
+    note.onscroll = schedule;
+    window.onresize = schedule;
+    new ResizeObserver(schedule).observe(note);
+    document.fonts.ready.then(schedule);
+    function toggle() {
+      expanded = !expanded;
+      note.inert = expanded;
+      $('expand').textContent = expanded ? '返回笔记' : '展开画布';
+      return update();
+    }
+    $('expand').onclick = () => toggle().catch(fail);
+    $('modal').onclick = async () => {
+      blocked = true;
+      try {
+        await update();
+        dialog.showModal();
+      } catch (e) {
+        blocked = false;
+        fail(e);
+      }
+    };
+    dialog.onclose = () => {
+      blocked = false;
+      schedule();
+    };
+    $('check').onclick = async () => {
+      const previous = note.scrollTop,
+        original = slot,
+        wide = expanded;
+      try {
+        if (expanded) await toggle();
+        note.scrollTop = slots[0].offsetTop;
+        slot = 0;
+        await update();
+        await toggle();
+        await toggle();
+        slot = 1;
+        note.scrollTop = slots[1].offsetTop - 90;
+        await update();
+        blocked = true;
+        await update();
+        document.title = 'smoke passed';
+        $('result').textContent = '布局调用完成，请另行检查笔画、焦点和裁剪。';
+      } catch (e) {
+        fail(e);
+      } finally {
+        slot = original;
+        blocked = false;
+        note.scrollTop = previous;
+        if (expanded !== wide) await toggle();
+        else schedule();
+      }
+    };
+    update()
+      .then(() => (document.title = 'ready'))
+      .catch(fail);
+  </script>
+</html>

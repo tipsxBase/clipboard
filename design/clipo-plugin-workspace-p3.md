@@ -1,8 +1,8 @@
 # Clipo P3 工作区与 UI 扩展设计
 
-2026-12-14 · 方案已选定 · 待实现和验证 · [返回插件总体设计](clipo-plugin-system.md)
+2026-12-14 · P3.0 独立原型已实现 · 正式接入与跨平台验证待完成 · [返回插件总体设计](clipo-plugin-system.md)
 
-[范围](#范围) · [工作区](#工作区) · [扩展点](#扩展点) · [正文内交互](#正文内交互) · [附件与保存](#附件与保存) · [运行架构](#运行架构) · [开发契约](#开发契约) · [隔离与权限](#隔离与权限) · [生命周期与存储](#生命周期与存储) · [交付与验收](#交付与验收) · [待批准项](#待批准项)
+[范围](#范围) · [工作区](#工作区) · [扩展点](#扩展点) · [正文内交互](#正文内交互) · [附件与保存](#附件与保存) · [运行架构](#运行架构) · [开发契约](#开发契约) · [隔离与权限](#隔离与权限) · [生命周期与存储](#生命周期与存储) · [交付与验收](#交付与验收) · [配置与审批](#配置与审批)
 
 ## 范围
 
@@ -215,7 +215,7 @@ interface WorkspaceAPI {
 
 ## 隔离与权限
 
-当前 [Tauri 依赖](../src-tauri/Cargo.toml) 未启用多 WebView 的实验特性，[窗口能力](../src-tauri/capabilities/default.json)按窗口标签匹配，[主配置](../src-tauri/tauri.conf.json)的 CSP 为 null。当前主窗口来源检查须重新审计。Tauri 的 [多 WebView API](https://docs.rs/tauri/latest/tauri/window/struct.Window.html#method.add_child) 需要桌面端实验特性。参见 [Capability 定义](https://v2.tauri.app/reference/acl/capability/)和[应用命令权限说明](https://v2.tauri.app/security/capabilities/)。
+当前 [Tauri 依赖](../src-tauri/Cargo.toml) 已获批启用多 WebView 的实验特性，[窗口能力](../src-tauri/capabilities/default.json)按窗口标签匹配，[主配置](../src-tauri/tauri.conf.json)的 CSP 为 null。当前主窗口来源检查须重新审计。Tauri 的 [多 WebView API](https://docs.rs/tauri/latest/tauri/window/struct.Window.html#method.add_child) 需要桌面端实验特性。参见 [Capability 定义](https://v2.tauri.app/reference/acl/capability/)和[应用命令权限说明](https://v2.tauri.app/security/capabilities/)。
 
 | 风险 | P3 要求 | 失败时行为 |
 | --- | --- | --- |
@@ -254,6 +254,16 @@ interface WorkspaceAPI {
 
 ## 交付与验收
 
+### P3.0 原型记录
+
+[独立示例](../src-tauri/examples/plugin_canvas/main.rs)使用模拟笔记和两张内存画板。进入 src-tauri 后运行 `cargo run --locked --example plugin_canvas`，单元测试为 `cargo test --locked --example plugin_canvas`。不需要启动 Vite。关闭窗口会丢弃笔画。正常启动 Clipo 不显示实验入口。
+
+- [笔记页](../src-tauri/examples/plugin_canvas/note.html)报告块位置。[布局检查](../src-tauri/examples/plugin_canvas/layout.rs)拒绝非宿主来源、重复序号和未知画板。原生层按笔记视图边界裁剪，并把顶部偏移传给[画布](../src-tauri/examples/plugin_canvas/canvas.html)。两张画板仅复用同一可信示例实例，不跨插件或授权范围复用。
+- 验收时在第一张画板拖动，展开再返回，滚动正文到第二张并切换。验证笔画独立、撤销仅影响活动画板、上缘不盖住标题、提示期间画布隐藏。自检按钮只验证布局调用返回，不能替代画面与输入检查。
+- macOS 调试运行记录过 note ready、canvas denied、canvas CSP blocked 和 note smoke passed。探针仅验证 connect-src 拒绝本地 data URL，不代表已验证所有网络、原生 API 或系统边界。
+- macOS 第二张画板曾出现上沿覆盖文字、底部留空。已调整为使用笔记 WebView 的原点与尺寸，字体加载完成时重新测量。修改后宿主就绪且拒绝画布布局请求。桌面控制会话中断，画面对齐、拖动、焦点、弹窗遮挡和连续启停仍需复测。
+- 当前展开是同窗扩展区域。真实 Markdown 编辑器、跨工作区标签、Excalidraw、附件保存和第三方代码均未接入。Windows 和 Linux 需在各自桌面重新验证，另需记录多屏缩放、连续启停、内存与进程回收。
+
 ### 模块归属
 
 | 拟议位置 | 职责 |
@@ -266,7 +276,7 @@ interface WorkspaceAPI {
 
 ### 建议的 OpenSpec 拆分
 
-以下是候选变更名，尚未创建对应变更。P3.0 先验证可行性。P3.1 与 P3.2 可并行设计，汇合后交付 SDK，再接入贡献点和持久化。示范插件从原型开始迭代，最后独立验收。
+已在本地创建 P3.0 变更，后续变更名为候选。P3.0 先验证可行性。P3.1 与 P3.2 可并行设计，汇合后交付 SDK，再接入贡献点和持久化。示范插件从原型开始迭代，最后独立验收。
 
 | 阶段 | 候选变更 | 通过条件 |
 | --- | --- | --- |
@@ -304,15 +314,15 @@ P3.4 优先验证两个实际写作场景。宿主统一提供入口、预览、
 
 P4 聚焦开发工具、脚手架、调试与兼容性套件。P5 再处理市场、签名、分发、更新和撤回。P3 验收通过不自动开放第三方分发。
 
-## 待批准项
+## 配置与审批
 
-以下仅列出设计决策，未向代码、项目清单或示例引入配置。需要实施时逐项确认，现有 P0–P2 授权不延伸至这些项目。
+已批准 Tauri unstable 及独立示例固定 CSP。其余项目实施前逐项确认，现有 P0–P2 授权不延伸至这些项目。
 
 | 候选项 | 用途与影响范围 | 默认行为与替代方案 |
 | --- | --- | --- |
-| Tauri 的 `unstable` Cargo 特性 | 支持桌面多 WebView，影响 Rust 构建与升级兼容性 | 当前未开启。可先验证独立受限窗口 |
+| Tauri 的 `unstable` Cargo 特性 | 支持桌面多 WebView，影响 Rust 构建与升级兼容性 | 已开启。仅运行示例时创建实验视图 |
 | 插件 WebView Capability 与应用命令范围 | 区分宿主和插件 IPC，涉及现有窗口授权回归 | 插件默认无原生特权。先审计现有权限，无法收窄则不开放 |
-| 插件资源 CSP | 限制插件脚本来源和外部资源，影响插件页面加载 | 优先尝试宿主生成固定响应策略，不放宽主窗口权限 |
+| 插件资源 CSP | 限制插件脚本来源和外部资源，影响插件页面加载 | 示例对编译内嵌的 HTML 返回固定策略，脚本和样式匹配 SHA-256，连接限本地 IPC。正式应用未改动 |
 | 清单 `views`、`contributes`、`runtime` | 静态发现视图、入口和运行形态，影响包解析和兼容性 | 旧包无视图与额外贡献。原型可先固定随包入口并从资源推断形态 |
 | UI、分组查询、事件及私有存储权限 | 限制新接口的数据与资源范围 | 默认不授权。原型可仅使用虚构数据和内存状态，具体权限名称实施前另行提出 |
 | Excalidraw 编辑器依赖及离线资源 | 仅供示范插件使用，涉及包体积、字体、许可证与加载策略 | 当前不引入。P3.0 可用本地模拟画布验证布局，不能代替真实场景往返验收 |

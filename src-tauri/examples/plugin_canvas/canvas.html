@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>画板</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: white;
+    }
+    canvas {
+      position: absolute;
+      left: 0;
+      cursor: crosshair;
+      touch-action: none;
+      background: radial-gradient(#cdd9d8 1px, transparent 1px) 0 0/18px 18px;
+    }
+  </style>
+  <canvas tabindex="0" aria-label="自由绘图"></canvas>
+  <script>
+    const c = document.querySelector('canvas'),
+      ctx = c.getContext('2d'),
+      drawings = [[], []];
+    let active = 0,
+      offset = 0,
+      height = 320,
+      pointer = null;
+    function paint() {
+      const dpr = devicePixelRatio;
+      c.style.top = -offset + 'px';
+      c.style.width = innerWidth + 'px';
+      c.style.height = height + 'px';
+      c.width = Math.round(innerWidth * dpr);
+      c.height = Math.round(height * dpr);
+      ctx.scale(dpr, dpr);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.fillStyle = ctx.strokeStyle = active ? '#6852a4' : '#12695d';
+      ctx.font = '14px system-ui';
+      ctx.fillText('画板 ' + (active + 1), 20, 30);
+      for (const line of drawings[active]) {
+        ctx.beginPath();
+        for (const [x, y] of line) ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+    }
+    window.positionBoard = (slot, dy, h) => {
+      if (active !== slot) pointer = null;
+      if (active === slot && offset === dy && height === h) return;
+      active = slot;
+      offset = dy;
+      height = h;
+      paint();
+    };
+    window.onresize = paint;
+    c.onpointerdown = (e) => {
+      if (pointer !== null) return;
+      pointer = e.pointerId;
+      c.focus();
+      c.setPointerCapture(pointer);
+      drawings[active].push([[e.offsetX, e.offsetY]]);
+    };
+    c.onpointermove = (e) => {
+      if (e.pointerId !== pointer) return;
+      const line = drawings[active].at(-1);
+      const [x, y] = line.at(-1);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(e.offsetX, e.offsetY);
+      ctx.stroke();
+      line.push([e.offsetX, e.offsetY]);
+    };
+    c.onlostpointercapture = () => {
+      pointer = null;
+    };
+    c.onkeydown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && pointer === null) {
+        e.preventDefault();
+        drawings[active].pop();
+        paint();
+      }
+    };
+    paint();
+    window.__TAURI_INTERNALS__
+      .invoke('place', { layout: { seq: 1, slot: 0, top: 64, expanded: true, hidden: false } })
+      .then(
+        () => (document.title = 'failed'),
+        (e) => (document.title = String(e) === 'denied' ? 'denied' : 'failed')
+      );
+    // Exercise connect-src with a local data URL. No external server is contacted.
+    document.addEventListener('securitypolicyviolation', (event) => {
+      if (event.effectiveDirective === 'connect-src' && event.blockedURI.startsWith('data')) {
+        document.title = 'CSP blocked';
+      }
+    });
+    fetch('data:text/plain,probe').then(
+      () => (document.title = 'failed'),
+      () => {}
+    );
+  </script>
+</html>
