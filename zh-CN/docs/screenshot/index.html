@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">截图与录屏 | Clipo</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://tipsxBase.github.io/clipboard/zh-CN/docs/screenshot"><meta data-rh="true" property="og:locale" content="zh_CN"><meta data-rh="true" property="og:locale:alternate" content="en"><meta data-rh="true" name="docusaurus_locale" content="zh-CN"><meta data-rh="true" name="docsearch:language" content="zh-CN"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="截图与录屏 | Clipo"><meta data-rh="true" name="description" content="在 macOS 按 Cmd+Shift+S，在 Windows 或 Linux 按 Ctrl+Shift+S，也可从 Clipo 菜单打开截图。快捷键可在设置中修改。模式栏默认进入「截图」。"><meta data-rh="true" property="og:description" content="在 macOS 按 Cmd+Shift+S，在 Windows 或 Linux 按 Ctrl+Shift+S，也可从 Clipo 菜单打开截图。快捷键可在设置中修改。模式栏默认进入「截图」。"><link data-rh="true" rel="icon" href="/clipboard/zh-CN/img/logo.svg"><link data-rh="true" rel="canonical" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/screenshot"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/screenshot" hreflang="en"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/zh-CN/docs/screenshot" hreflang="zh-CN"><link data-rh="true" rel="alternate" href="https://tipsxBase.github.io/clipboard/docs/screenshot" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"截图与录屏","item":"https://tipsxBase.github.io/clipboard/zh-CN/docs/screenshot"}]}</script><link rel="stylesheet" href="/clipboard/zh-CN/assets/css/styles.9960f780.css">
-<script src="/clipboard/zh-CN/assets/js/runtime~main.88ced8e8.js" defer="defer"></script>
+<script src="/clipboard/zh-CN/assets/js/runtime~main.823e9195.js" defer="defer"></script>
 <script src="/clipboard/zh-CN/assets/js/main.546fe23b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -27,8 +27,9 @@
 <li class="">首段无法对齐时，可重新框选，或按 <strong>Enter</strong> 复制当前选区。已经拼接了一部分时，预览保留已核实的部分供确认。</li>
 </ol>
 <h2 class="anchor anchorTargetStickyNavbar_yFIk" id="录屏">录屏<a href="#录屏" class="hash-link" aria-label="录屏的直接链接" title="录屏的直接链接" translate="no">​</a></h2>
-<p>如果模式栏显示「录屏」，请选择单屏区域，再点击选区工具栏中的「开始录制」。Clipo 会在三秒倒计时期间准备录屏。点击「取消」或按 <strong>Esc</strong> 返回选区，点击「跳过」可立即请求开始。</p>
+<p>如果模式栏显示「录屏」，请选择单屏区域，再点击选区工具栏中的「开始录制」。Clipo 会在三秒倒计时期间准备原生采集，并在后台创建录屏边框和遮罩。倒计时结束后，Clipo 显示准备好的边框和遮罩，隐藏选区浮层，再启动采集。点击「取消」或按 <strong>Esc</strong> 返回选区，点击「跳过」可立即请求开始。</p>
 <p>倒计时归零后，如果系统仍在启动录屏，Clipo 会显示「正在启动录制…」。系统确认开始采集后，录制控件才会显示红点和计时。用录制控件停止，预览后再保存。是否可用取决于系统和捕获接口。</p>
+<p>如果录屏启动失败，Clipo 会返回原选区并显示原因。点击「重试录屏」可使用同一选区重新倒计时。</p>
 <h2 class="anchor anchorTargetStickyNavbar_yFIk" id="macos-权限">macOS 权限<a href="#macos-权限" class="hash-link" aria-label="macOS 权限的直接链接" title="macOS 权限的直接链接" translate="no">​</a></h2>
 <p>在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中为 Clipo 授权。若系统提示，请重启 Clipo。自动滚动还需要「辅助功能」权限才能向来源应用发送滚动事件。</p>
 <h2 class="anchor anchorTargetStickyNavbar_yFIk" id="实现与验证">实现与验证<a href="#实现与验证" class="hash-link" aria-label="实现与验证的直接链接" title="实现与验证的直接链接" translate="no">​</a></h2>
