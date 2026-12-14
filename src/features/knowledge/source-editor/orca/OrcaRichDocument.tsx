@@ -15,6 +15,7 @@ import {
   mediaTargetIsCurrent,
   type MediaTarget,
 } from './editorMedia';
+import { richSelection, type CaptureSelection } from '@/features/plugins/selection';
 import { useClipboardImagePaste } from './useClipboardImagePaste';
 import { codeBlockNodeView } from './mermaidNodeView';
 import { OrcaMediaDialog } from './OrcaMediaDialog';
@@ -73,6 +74,7 @@ interface Props {
   onChange?: () => void;
   onPasteNotice?: (notice?: string) => void;
   onOpenWikiLink: (target: string) => void;
+  registerSelection?: (capture: CaptureSelection | null) => void;
   registerFlush: (getSnapshot: RichSnapshotReader | null) => void;
 }
 
@@ -84,6 +86,7 @@ export function OrcaRichDocument({
   onChange,
   onPasteNotice,
   onOpenWikiLink,
+  registerSelection,
   registerFlush,
 }: Props) {
   const documentRoot = useRef<HTMLDivElement>(null);
@@ -242,6 +245,7 @@ export function OrcaRichDocument({
 
   useEffect(() => {
     if (!editor) return;
+    registerSelection?.(() => richSelection(editor, () => pastePending.current));
     const loadedDocument = editor.state.doc;
     registerFlush((loadedCanonical) => {
       if (editor.isDestroyed || editor.view.composing || pastePending.current) return null;
@@ -251,8 +255,11 @@ export function OrcaRichDocument({
       }
       return getRichSnapshot(editor, codec);
     });
-    return () => registerFlush(null);
-  }, [editor, codec, registerFlush, pastePending]);
+    return () => {
+      registerSelection?.(null);
+      registerFlush(null);
+    };
+  }, [editor, codec, registerFlush, registerSelection, pastePending]);
 
   useEffect(() => {
     if (!menu) return;

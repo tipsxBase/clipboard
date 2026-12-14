@@ -11,6 +11,8 @@ use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension, 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+mod plugin_notes;
+
 pub struct Database {
     conn: Mutex<Connection>,
     crypto: Arc<Crypto>,

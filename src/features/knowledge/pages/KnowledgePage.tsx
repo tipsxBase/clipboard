@@ -283,6 +283,14 @@ export function KnowledgePage() {
           }}
           onDeleteGroup={kb.deleteGroup}
           onUpdateGroup={kb.updateGroup}
+          onDailyCreated={(group, id) => {
+            kb.revealGroup(group);
+            showGroup(group.id);
+            setSearchQuery('');
+            void kb.refreshItems();
+            showToast(t('plugins.created'));
+            if (!isDraftDirty) openArticle(id);
+          }}
           onAddDocument={(group) =>
             requestArticleChange(() => {
               void handleNewKnowledge(group.id);

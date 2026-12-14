@@ -4,6 +4,7 @@ import { useDarkMode } from '@/hooks/useDarkMode';
 import { useTranslation } from 'react-i18next';
 import { SourceEditorBuffer } from '../sourceDocument';
 import { editorImageMarkdown } from './editorMedia';
+import { sourceSelection, type CaptureSelection } from '@/features/plugins/selection';
 import { useClipboardImagePaste } from './useClipboardImagePaste';
 
 export function OrcaSourceDocument({
@@ -11,12 +12,14 @@ export function OrcaSourceDocument({
   editable = true,
   onEdit,
   onPasteNotice,
+  registerSelection,
   registerFlush,
 }: {
   initialMarkdown: string;
   editable?: boolean;
   onEdit: (markdown: string) => void;
   onPasteNotice?: (notice?: string) => void;
+  registerSelection?: (capture: CaptureSelection | null) => void;
   registerFlush: (getSource: (() => string | null) | null) => void;
 }) {
   const { t } = useTranslation();
@@ -73,6 +76,16 @@ export function OrcaSourceDocument({
         padding: { top: 16, bottom: 24 },
       });
       view.current = instance;
+      registerSelection?.(() =>
+        sourceSelection(
+          instance,
+          () =>
+            disposed ||
+            composing ||
+            pastePending.current ||
+            instance.getOption(editor.EditorOption.readOnly)
+        )
+      );
       setTheme.current = editor.setTheme;
       const onPaste = (event: ClipboardEvent) => {
         if (composing || event.defaultPrevented || instance.getRawOptions().readOnly) return;
@@ -134,6 +147,7 @@ export function OrcaSourceDocument({
 
     return () => {
       disposed = true;
+      registerSelection?.(null);
       registerFlush(null);
       subscriptions.forEach((subscription) => subscription.dispose());
       view.current?.dispose();
@@ -141,7 +155,7 @@ export function OrcaSourceDocument({
       setTheme.current = null;
       model?.dispose();
     };
-  }, [initial, registerFlush, pastePending]);
+  }, [initial, registerFlush, registerSelection, pastePending]);
 
   useEffect(() => {
     setTheme.current?.(dark ? 'vs-dark' : 'vs');

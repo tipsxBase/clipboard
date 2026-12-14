@@ -1,3 +1,4 @@
+import { pluginStores } from '@/features/plugins/pluginStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { X } from 'lucide-react';
@@ -32,6 +33,10 @@ export function RootLayout() {
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const [screenshotError, setScreenshotError] = useState<string | null>(null);
   const { t } = useTranslation();
+
+  useEffect(() => {
+    for (const store of Object.values(pluginStores)) void store.getState().refresh();
+  }, []);
 
   const settings = useSettings();
   const updater = useUpdater();

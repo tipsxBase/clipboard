@@ -45,6 +45,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ShortcutRecorder } from '@/components/ShortcutRecorder';
 import { RuleEditor } from '@/components/RuleEditor';
 import { useRules } from '@/hooks/useRules';
+import { PluginSettings } from '@/features/plugins/PluginSettings';
 import { AboutClipoDialog } from './AboutClipoDialog';
 import {
   MAX_KNOWLEDGE_TRASH_RETENTION_DAYS,
@@ -687,6 +688,8 @@ export function SettingsDialog({
                   />
                 </div>
               </div>
+
+              <PluginSettings />
 
               {/* Automation Rules */}
               <div className="space-y-4">

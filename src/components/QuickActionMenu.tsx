@@ -14,6 +14,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
+import { PluginPreview } from '@/features/plugins/PluginPreview';
+import { usePluginStore } from '@/features/plugins/pluginStore';
 import { useQuickActions } from '@/hooks/useQuickActions';
 import type { ClipboardItem } from '@/types';
 
@@ -28,6 +30,14 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
   const { t } = useTranslation();
   const { getActionsForItem, executeAction } = useQuickActions();
   const [isOpen, setIsOpen] = useState(false);
+  const [selected, setSelected] = useState<ClipboardItem | null>(null);
+  const enabled = usePluginStore((state) => state.status === 'enabled');
+  const eligible = enabled && item.kind === 'text' && !!item.id && !item.is_sensitive;
+
+  // A later re-enable or recycled row must never restart a previously selected action.
+  if (selected && (!eligible || selected.id !== item.id || selected.content !== item.content)) {
+    setSelected(null);
+  }
 
   const actions = useMemo(() => getActionsForItem(item), [getActionsForItem, item]);
 
@@ -46,68 +56,87 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
   if (actions.length === 0 && !onEdit) return null;
 
   return (
-    <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-primary"
-          title={t('quickActions.title')}
-          aria-label={t('quickActions.title')}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Zap className="w-3.5 h-3.5" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent className="z-50 min-w-[160px]" sideOffset={4} align="end">
-        {actions.map((action) => (
-          <DropdownMenuItem
-            key={action.id}
-            className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleAction(action);
-            }}
+    <>
+      <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-6 w-6 text-muted-foreground hover:text-primary"
+            title={t('quickActions.title')}
+            aria-label={t('quickActions.title')}
+            onClick={(e) => e.stopPropagation()}
           >
-            <span
-              className="mr-2 text-[9px] uppercase font-bold tracking-wider px-1 py-0.5 rounded"
-              style={{
-                backgroundColor:
-                  action.kind === 'copy'
-                    ? 'rgba(59, 130, 246, 0.1)'
-                    : action.kind === 'open'
-                      ? 'rgba(34, 197, 94, 0.1)'
-                      : 'rgba(245, 158, 11, 0.1)',
-                color:
-                  action.kind === 'copy'
-                    ? '#3b82f6'
-                    : action.kind === 'open'
-                      ? '#22c55e'
-                      : '#f59e0b',
-              }}
-            >
-              {action.kind === 'copy' ? '⊕' : action.kind === 'open' ? '↗' : '✎'}
-            </span>
-            {t(action.labelKey)}
-          </DropdownMenuItem>
-        ))}
-        {onEdit && (
-          <>
-            {actions.length > 0 && <DropdownMenuSeparator />}
+            <Zap className="w-3.5 h-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="z-50 min-w-[160px]" sideOffset={4} align="end">
+          {actions.map((action) => (
             <DropdownMenuItem
-              className="gap-2 text-xs"
-              onSelect={(event) => {
-                event.stopPropagation();
-                onEdit();
+              key={action.id}
+              className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleAction(action);
               }}
             >
-              <Pencil className="size-3.5" aria-hidden="true" />
-              {t('actions.edit')}
+              <span
+                className="mr-2 text-[9px] uppercase font-bold tracking-wider px-1 py-0.5 rounded"
+                style={{
+                  backgroundColor:
+                    action.kind === 'copy'
+                      ? 'rgba(59, 130, 246, 0.1)'
+                      : action.kind === 'open'
+                        ? 'rgba(34, 197, 94, 0.1)'
+                        : 'rgba(245, 158, 11, 0.1)',
+                  color:
+                    action.kind === 'copy'
+                      ? '#3b82f6'
+                      : action.kind === 'open'
+                        ? '#22c55e'
+                        : '#f59e0b',
+                }}
+              >
+                {action.kind === 'copy' ? '⊕' : action.kind === 'open' ? '↗' : '✎'}
+              </span>
+              {t(action.labelKey)}
             </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          ))}
+          {eligible && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-xs"
+                onSelect={(event) => {
+                  event.stopPropagation();
+                  setSelected(item);
+                }}
+              >
+                {t('plugins.format')}
+              </DropdownMenuItem>
+            </>
+          )}
+          {onEdit && (
+            <>
+              {actions.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                className="gap-2 text-xs"
+                onSelect={(event) => {
+                  event.stopPropagation();
+                  onEdit();
+                }}
+              >
+                <Pencil className="size-3.5" aria-hidden="true" />
+                {t('actions.edit')}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {eligible && selected && selected.id === item.id && (
+        <PluginPreview item={selected} close={() => setSelected(null)} done={onActionDone} />
+      )}
+    </>
   );
 }
 

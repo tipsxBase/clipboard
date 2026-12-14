@@ -82,3 +82,14 @@ describe('Clipo Markdown through the Orca editing schema', () => {
     });
   });
 });
+
+it('preserves the daily template separators after an editor plugin replacement', () => {
+  const codec = createOrcaCodec();
+  const original = '# 2026-12-14\n\n';
+  const base = codec.roundTrip(original)!;
+  const edited = base.replace('12-14', '12-14ABC');
+  expect(commitRichDraft(original, base, edited, codec)).toMatchObject({
+    status: 'committable',
+    markdown: original.replace('12-14', '12-14ABC'),
+  });
+});

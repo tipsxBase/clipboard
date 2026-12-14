@@ -1,3 +1,4 @@
+pub mod plugins;
 mod commands;
 mod crypto;
 mod db;
@@ -236,6 +237,8 @@ pub fn run() {
             });
 
             // 将状态交给 Tauri 管理
+            app.manage(plugins::PluginHost::default());
+            app.manage(plugins::workspace::WorkspaceHost::default());
             app.manage(opencode_chat::ChatControl::default());
             app.manage(scroll_controls::PreviewStore::default());
             app.manage(screen_recording::RecordingControl::default());
@@ -433,6 +436,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_history,
+            plugins::plugin_status,
+            plugins::workspace::workspace_preview,
+            plugins::workspace::workspace_confirm,
+            plugins::workspace::workspace_cancel,
+            plugins::plugin_change,
+            plugins::plugin_preview,
+            plugins::plugin_cancel,
+            plugins::plugin_confirm,
             set_clipboard_item,
             dismiss_clipboard_popup,
             add_to_history,
@@ -544,6 +555,8 @@ pub fn run() {
                 match window.label() {
                     "main" => {
                         api.prevent_close();
+                        window.state::<plugins::PluginHost>().cancel(None);
+                        window.state::<plugins::workspace::WorkspaceHost>().cancel(None);
                         dismiss_main_window(window);
                     }
                     "popup" => {

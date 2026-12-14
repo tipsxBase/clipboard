@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
+  CalendarPlus,
   Book,
   Bookmark,
   Box,
@@ -40,6 +41,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { KnowledgeEntry, KnowledgeGroup, KnowledgeSidebarSearchHit } from '@/types';
+import { useDailyStore } from '@/features/plugins/pluginStore';
+import { WorkspaceProposal } from '@/features/plugins/WorkspaceProposal';
 import { KnowledgeArticleRow } from './KnowledgeArticleRow';
 import type { PageState } from '../hooks/useKnowledgePages';
 
@@ -82,6 +85,7 @@ interface Props {
   onCreateGroup: (name: string) => Promise<void>;
   onDeleteGroup: (id: number) => Promise<void>;
   onUpdateGroup: (id: number, name: string, icon?: string, color?: string) => Promise<void>;
+  onDailyCreated?: (group: KnowledgeGroup, id: number) => void;
   onAddDocument: (group: KnowledgeGroup) => void;
   actions?: ReactNode;
 }
@@ -108,10 +112,15 @@ export function KnowledgeSidebar({
   onCreateGroup,
   onDeleteGroup,
   onUpdateGroup,
+  onDailyCreated,
   onAddDocument,
   actions,
 }: Props) {
   const { t } = useTranslation();
+  const dailyEnabled = useDailyStore((state) => state.status === 'enabled');
+  const [daily, setDaily] = useState<KnowledgeGroup>();
+  if (daily && (!dailyEnabled || !groups.some((g) => g.id === daily.id && g.name === daily.name)))
+    setDaily(undefined);
   const [form, setForm] = useState<{ id?: number; name: string; icon: string; color: string }>();
   const [deleting, setDeleting] = useState<KnowledgeGroup>();
   const [busy, setBusy] = useState(false);
@@ -279,6 +288,15 @@ export function KnowledgeSidebar({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      {dailyEnabled && onDailyCreated && (
+                        <DropdownMenuItem
+                          className="gap-2 text-xs"
+                          onSelect={() => setDaily(group)}
+                        >
+                          <CalendarPlus aria-hidden="true" className="size-3.5 shrink-0" />
+                          {t('plugins.createDaily')}
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         className="gap-2 text-xs"
                         onSelect={() => {
@@ -414,6 +432,12 @@ export function KnowledgeSidebar({
           </Link>
         </Button>
       </div>
+      {daily && onDailyCreated && (
+        <WorkspaceProposal
+          target={{ kind: 'daily', group: daily, created: (id) => onDailyCreated(daily, id) }}
+          close={() => setDaily(undefined)}
+        />
+      )}
       <Dialog
         open={!!form}
         onOpenChange={(open) => {

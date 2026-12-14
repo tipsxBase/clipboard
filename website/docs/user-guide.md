@@ -23,7 +23,27 @@ Use the [screenshot guide](./screenshot.md) for capture, annotations, automatic 
 
 Use **History** to find previously copied items and **Snippets** to create reusable text. The item menu offers actions such as copying, editing supported text, adding to a collection, and bringing selected records into chat. Use **Copy as plain text** when you want to discard formatting from a rich text item.
 
+In the list or preview, open Quick Actions to copy text in uppercase or lowercase, wrap text or code in a Markdown code block, or copy a URL as a Markdown link. Two bundled plugins provide these actions automatically. They leave the original entry unchanged.
+
 Create, edit, or delete collections from the clipboard sidebar. These actions open compact dialogs that fit within the window.
+
+### Format JSON with a plugin
+
+1. Open **Settings → Plugins** and install **JSON Format**. Installation leaves it disabled. Choose **Allow selected text and enable**. Changes take effect immediately and persist across restarts.
+2. In the clipboard list or preview, open **Quick Actions → Format JSON · Clipo** on a saved text entry. Sensitive items, files and images are excluded. The plugin receives only the selected text.
+3. Check the preview and choose **Copy result** within two minutes of starting the action. Cancel to leave the clipboard untouched. Copying leaves the original record unchanged. If the source changed or was removed, reopen the action on the current entry.
+
+The plugin accepts valid JSON up to 256 KiB of UTF-8 input and returns up to 512 KiB. Large integers and duplicate keys are preserved. If the preview fails, check the syntax, size and nesting. Disable or uninstall in **Settings → Plugins** to revoke access and discard pending results.
+
+**Install local file** currently accepts only an exact copy of the bundled JSON Format file. Third-party JavaScript is not supported. If the package becomes invalid after an update, uninstall it and reinstall the bundled version, then authorize it again.
+
+### Daily notes
+
+Install **Daily Notes** under **Settings → Plugins**, then grant permission to enable it. Local installation accepts only an exact copy of the bundled file.
+
+**Daily Notes** receives only the local calendar date. In Knowledge, open a group's **…** menu and choose **Create daily note**. Review the group, date and Markdown heading. Confirm to create or cancel without writing. If another draft has unsaved changes, it stays open. Otherwise the new note opens. A separate request on the same day can create another note with the same title.
+
+Each proposal expires after two minutes. Reopen the action if the target changed or permission was revoked.
 
 ### Knowledge and chat
 

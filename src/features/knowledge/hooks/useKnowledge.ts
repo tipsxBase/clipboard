@@ -16,6 +16,7 @@ export interface UseKnowledgeReturn {
   setSelectedItem: (item: KnowledgeItem | null) => void;
   openItem: (id: number, activeOnly?: boolean) => Promise<void>;
 
+  refreshItems: () => Promise<void>;
   loadGroups: () => Promise<void>;
   loadMoreGroups: () => Promise<void>;
   loadGroupArticles: ReturnType<typeof useKnowledgePages>['loadGroupArticles'];
@@ -388,6 +389,7 @@ export function useKnowledge(): UseKnowledgeReturn {
     setSelectedItem: selectItem,
     openItem,
 
+    refreshItems: loadItems,
     loadGroups,
     loadMoreGroups,
     loadGroupArticles,

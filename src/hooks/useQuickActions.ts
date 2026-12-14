@@ -4,6 +4,11 @@ import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useTranslation } from 'react-i18next';
 import { useToast } from '@/hooks/useToast';
 import type { ClipboardItem } from '@/types';
+import { createTextRegistry, type TextCommand } from '@/features/plugins/textCommands';
+import { letterCase } from '@/features/plugins/bundled/letterCase';
+import { markdown } from '@/features/plugins/bundled/markdown';
+
+const commandsFor = createTextRegistry([letterCase, markdown]);
 
 export type ActionKind = 'copy' | 'update' | 'open';
 
@@ -37,6 +42,15 @@ export function useQuickActions() {
   }, []);
 
   const actions = useMemo(() => {
+    const pluginActions = (slot: TextCommand['slot']): QuickAction[] =>
+      commandsFor(slot).map(({ id, labelKey, icon, transform }) => ({
+        id,
+        labelKey,
+        icon,
+        kind: 'copy',
+        execute: (item) => copyDerived(transform(item.content)),
+      }));
+
     const textActions: QuickAction[] = [
       {
         id: 'text.trimWhitespace',
@@ -45,27 +59,7 @@ export function useQuickActions() {
         kind: 'update',
         execute: async (item) => updateItem(item, item.content.trim()),
       },
-      {
-        id: 'text.copyUpper',
-        labelKey: 'quickActions.copyUppercase',
-        icon: 'ArrowBigUp',
-        kind: 'copy',
-        execute: async (item) => copyDerived(item.content.toUpperCase()),
-      },
-      {
-        id: 'text.copyLower',
-        labelKey: 'quickActions.copyLowercase',
-        icon: 'ArrowBigDown',
-        kind: 'copy',
-        execute: async (item) => copyDerived(item.content.toLowerCase()),
-      },
-      {
-        id: 'text.wrapCodeBlock',
-        labelKey: 'quickActions.wrapCodeBlock',
-        icon: 'Code',
-        kind: 'copy',
-        execute: async (item) => copyDerived('```\n' + item.content + '\n```'),
-      },
+      ...pluginActions('text'),
     ];
 
     const urlActions: QuickAction[] = [
@@ -79,13 +73,7 @@ export function useQuickActions() {
           return true;
         },
       },
-      {
-        id: 'url.copyMarkdownLink',
-        labelKey: 'quickActions.copyAsMarkdownLink',
-        icon: 'Link',
-        kind: 'copy',
-        execute: async (item) => copyDerived(`[${item.content}](${item.content})`),
-      },
+      ...pluginActions('url'),
     ];
 
     const emailActions: QuickAction[] = [
@@ -115,13 +103,7 @@ export function useQuickActions() {
     ];
 
     const codeActions: QuickAction[] = [
-      {
-        id: 'code.wrapCodeBlock',
-        labelKey: 'quickActions.wrapCodeBlock',
-        icon: 'Code',
-        kind: 'copy',
-        execute: async (item) => copyDerived('```\n' + item.content + '\n```'),
-      },
+      ...pluginActions('code'),
       {
         id: 'code.trimWhitespace',
         labelKey: 'quickActions.trimWhitespace',
