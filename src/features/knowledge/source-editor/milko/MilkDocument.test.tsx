@@ -51,7 +51,7 @@ it('hands off one draft, guards composition and refuses to save an unverified Mi
     const dialog = document.querySelector('[data-slot="dialog-content"]')!;
     expect(dialog.querySelectorAll('[data-slot="select-trigger"]')).toHaveLength(3);
     expect(dialog.textContent).toContain('Clipo');
-    expect(dialog.textContent).not.toMatch(/Orca|License/);
+    expect(dialog.textContent).not.toMatch(/License/);
     await act(async () => dialog.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
     expect(configure).toHaveBeenCalledWith({ ...DEFAULT_PREFERENCES, wide: true });
     await act(async () =>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { JSONContent } from '@tiptap/core';
-import { MarkdownOutline } from '../source-editor/orca/MarkdownOutline';
+import { MarkdownOutline } from '../source-editor/markdown/MarkdownOutline';
 import { MilkDocument } from '../source-editor/milko/MilkDocument';
 import type { MilkSession } from '../source-editor/milko/frame';
 import type { Preferences } from '../source-editor/milko/preferences';
@@ -10,16 +10,16 @@ import { useTranslation } from 'react-i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import type { KnowledgeItem } from '@/types';
-import { createOrcaCodec } from '../source-editor/orca/createOrcaExtensions';
-import { enterRichMode, type RichSession } from '../source-editor/orca/draftMode';
-import type { RichSnapshotReader } from '../source-editor/orca/draftSnapshot';
+import { createMarkdownCodec } from '../source-editor/markdown/createMarkdownExtensions';
+import { enterRichMode, type RichSession } from '../source-editor/markdown/draftMode';
+import type { RichSnapshotReader } from '../source-editor/markdown/draftSnapshot';
 import {
   readKnowledgeMarkdown,
   type BlockedKnowledgeSave,
   type KnowledgeMarkdownRead,
-} from '../source-editor/orca/knowledgeSave';
-import { OrcaRichDocument } from '../source-editor/orca/OrcaRichDocument';
-import { OrcaSourceDocument } from '../source-editor/orca/OrcaSourceDocument';
+} from '../source-editor/markdown/knowledgeSave';
+import { RichDocument } from '../source-editor/markdown/RichDocument';
+import { SourceDocument } from '../source-editor/markdown/SourceDocument';
 import './knowledge-markdown-editor.css';
 
 export interface KnowledgeMarkdownEditorHandle {
@@ -58,7 +58,7 @@ export function KnowledgeMarkdownEditor({
   const preferences = useRef<Preferences | undefined>(undefined);
   const recovery = useRef<BlockedKnowledgeSave | null>(null);
   const [dirty, onDirtyChange] = useState(false);
-  const [codec] = useState(createOrcaCodec);
+  const [codec] = useState(createMarkdownCodec);
   const [initial] = useState(() => enterRichMode(initialMarkdown, codec));
   const session = useRef<RichSession | null>(initial.mode === 'rich' ? initial : null);
   const loadedRichSource = useRef(initial.mode === 'rich' ? initial.original : null);
@@ -295,14 +295,14 @@ export function KnowledgeMarkdownEditor({
   return (
     <section className="knowledge-markdown-editor" aria-label={t('knowledge.editorBody')}>
       <div ref={host} className="knowledge-markdown-main">
-        {!richVisible && <div className="orca-document-tools">{modeControls}</div>}
+        {!richVisible && <div className="clipo-document-tools">{modeControls}</div>}
         {notice && (
-          <p className="orca-editor-notice" role="status">
+          <p className="clipo-editor-notice" role="status">
             {notice}
           </p>
         )}
         {blocked && candidate === null && (
-          <div className="orca-editor-notice">
+          <div className="clipo-editor-notice">
             <p role="status">
               {blocked === recovery.current &&
               blocked.reason.startsWith('The rich-text change would rewrite Markdown outside')
@@ -329,7 +329,7 @@ export function KnowledgeMarkdownEditor({
           </div>
         )}
         {candidate !== null && (
-          <div className="orca-editor-notice">
+          <div className="clipo-editor-notice">
             <p>{t('knowledge.editorCandidateUnsaved')}</p>
             <Button
               size="sm"
@@ -352,7 +352,7 @@ export function KnowledgeMarkdownEditor({
         )}
         {pane.mode === 'rich' && (
           <div className="knowledge-markdown-rich-pane" hidden={candidate !== null}>
-            <OrcaRichDocument
+            <RichDocument
               key={pane.revision}
               initialDocument={pane.document}
               codec={codec}
@@ -394,7 +394,7 @@ export function KnowledgeMarkdownEditor({
         )}
         {sourceMarkdown !== null && (
           <div className="knowledge-markdown-scroll">
-            <OrcaSourceDocument
+            <SourceDocument
               key={candidate !== null ? 'candidate' : pane.revision}
               initialMarkdown={sourceMarkdown}
               editable={editable}

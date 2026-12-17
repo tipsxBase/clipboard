@@ -8,10 +8,10 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 //
 // Like the find bar, the rail lives on document.body — outside the editor root — so Crepe
 // rebuilds (theme/placeholder changes) don't tear it down. IDE shortcuts don't reliably reach
-// a focused Orca frame view, so the toggle is both an on-page button and an in-page keyboard entry.
+// a focused editor frame, so the toggle is both an on-page button and an in-page keyboard entry.
 //
 // Navigation dispatches a selection-only transaction: the doc is untouched, so this is not a
-// user edit and never travels back to Orca.
+// user edit and never travels back to the host.
 
 export interface OutlineHost {
   // Current ProseMirror view, or undefined while the editor is (re)building.

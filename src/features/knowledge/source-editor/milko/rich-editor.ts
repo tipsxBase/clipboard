@@ -590,7 +590,7 @@ export async function mountEditor(
     },
     { capture: true, signal: events.signal }
   );
-  // Focus leaving the frame precedes anything else in Orca acting on it.
+  // Focus leaving the frame precedes anything else in the host acting on it.
   window.addEventListener(
     'blur',
     () => {

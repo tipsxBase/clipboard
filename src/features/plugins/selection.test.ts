@@ -2,7 +2,7 @@
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { stubMonacoBrowserApis } from '@/features/knowledge/source-editor/orca/monacoTestSupport';
+import { stubMonacoBrowserApis } from '@/features/knowledge/source-editor/markdown/monacoTestSupport';
 import { richSelection, sourceSelection } from './selection';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,12 +35,12 @@ it('checks a plain rich range and undoes only the replacement', () => {
 // Load Monaco once during setup so cold module initialization is separate from editing.
 beforeAll(async () => {
   stubMonacoBrowserApis();
-  await import('@/features/knowledge/source-editor/orca/monacoSourceRuntime');
+  await import('@/features/knowledge/source-editor/markdown/monacoSourceRuntime');
 });
 
 it('rechecks the Monaco selection and version and preserves undo history', async () => {
   stubMonacoBrowserApis();
-  const { editor } = await import('@/features/knowledge/source-editor/orca/monacoSourceRuntime');
+  const { editor } = await import('@/features/knowledge/source-editor/markdown/monacoSourceRuntime');
   const el = document.body.appendChild(document.createElement('div'));
   const instance = editor.create(el, {
     value: 'abc def',

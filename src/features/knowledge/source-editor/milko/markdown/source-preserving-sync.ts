@@ -9,7 +9,7 @@ export type MarkdownCanonicalizer = (markdown: string) => string;
 export type SourceMergeResult = { ok: true; markdown: string } | { ok: false; reason: string };
 
 /**
- * Applies a WYSIWYG edit to the exact Markdown source that came from Orca.
+ * Applies a WYSIWYG edit to the exact Markdown source that came from the host.
  *
  * Crepe parses Markdown into a document model and serializes that model back into its preferred
  * formatting. Applying the editor's serialized text directly would therefore rewrite unrelated

@@ -48,7 +48,7 @@ export async function renderMermaidSource(source: string, dark: boolean): Promis
       });
       mermaidInitializedTheme = theme;
     }
-    const id = `orca-mermaid-${++mermaidRenderSequence}`;
+    const id = `clipo-mermaid-${++mermaidRenderSequence}`;
     const staging = document.createElement('div');
     staging.setAttribute('aria-hidden', 'true');
     staging.style.cssText =
