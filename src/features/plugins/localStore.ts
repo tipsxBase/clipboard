@@ -1,5 +1,5 @@
 import type { Contributions } from '../workspace/collection';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { offline, verifySource } from '../../../plugin-sdk/market';
 import type { RegistryEntry } from '../../../plugin-sdk/catalog';
@@ -41,6 +41,7 @@ interface Store {
   refreshMarket: (cached?: boolean) => Promise<void>;
   entries: LocalPlugin[];
   busy: boolean;
+  download: { id: string; percent: number } | null;
   error: string | null;
   update: (input?: Request | CatalogEntry) => Promise<void>;
 }
@@ -68,6 +69,7 @@ export const useLocalPlugins = create<Store>((set, get) => ({
   },
   entries: [],
   busy: false,
+  download: null,
   error: null,
   async update(input) {
     if (get().busy || (get().refreshing && input && 'sha256' in input)) return;
@@ -77,7 +79,13 @@ export const useLocalPlugins = create<Store>((set, get) => ({
       if (input) {
         if ('sha256' in input && 'contentSha256' in input) {
           if (!get().market.rows.includes(input)) throw Error('integrity');
+          const progress = new Channel<number>();
+          set({ download: { id: input.id, percent: 0 } });
+          progress.onmessage = (percent) => {
+            if (get().download?.id === input.id) set({ download: { id: input.id, percent } });
+          };
           const entries = await invoke<LocalPlugin[]>('download_text_plugin', {
+            progress,
             id: input.id,
             version: input.version,
           });
@@ -106,7 +114,7 @@ export const useLocalPlugins = create<Store>((set, get) => ({
       }
       set({ error: key, entries });
     } finally {
-      set({ busy: false });
+      set({ busy: false, download: null });
     }
   },
 }));

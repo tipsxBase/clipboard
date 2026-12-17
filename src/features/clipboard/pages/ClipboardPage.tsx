@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
-import { Power, ArrowUpDown, MessageSquarePlus } from 'lucide-react';
+import { MessageSquarePlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
@@ -39,7 +39,7 @@ export function ClipboardPage() {
 
   // 直接调用 hooks
   const clipboard = useClipboard();
-  const { settings, sidebarCollapsed, updater } = useOutletContext<WorkspaceOutletContext>();
+  const { settings, sidebarCollapsed } = useOutletContext<WorkspaceOutletContext>();
   const rules = useRules();
 
   // 跨路由通信 store
@@ -399,28 +399,6 @@ export function ClipboardPage() {
               <span>
                 <span className="bg-muted px-1 rounded">Space</span> {t('actions.preview')}
               </span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              {updater.isReadyToRestart && (
-                <button
-                  onClick={() => updater.openUpdateDialog()}
-                  className="flex items-center gap-1 px-1.5 rounded-full bg-orange-500/10 text-orange-600 hover:bg-orange-500/20 transition-colors cursor-pointer animate-pulse"
-                >
-                  <Power className="w-3 h-3" />
-                  <span>{t('updater.restartRequired')}</span>
-                </button>
-              )}
-              {updater.updateInfo && !updater.isReadyToRestart && (
-                <button
-                  onClick={() => updater.openUpdateDialog()}
-                  className="flex items-center gap-1 px-1.5 rounded-full bg-green-500/10 text-green-600 hover:bg-green-500/20 transition-colors cursor-pointer"
-                >
-                  <span>v{updater.updateInfo.current_version}</span>
-                  <ArrowUpDown className="w-3 h-3" />
-                </button>
-              )}
-              {!updater.updateInfo && <span className="opacity-60">v{updater.currentVersion}</span>}
             </div>
 
             <div className="flex items-center gap-1">

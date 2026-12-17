@@ -1,154 +1,136 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { useTranslation } from 'react-i18next';
-import { useToast } from '@/hooks/useToast';
 
-export interface UpdateAvailablePayload {
-  version: string;
-  current_version: string;
-}
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'current'
+  | 'available'
+  | 'checkFailed'
+  | 'downloading'
+  | 'verifying'
+  | 'downloadFailed'
+  | 'ready'
+  | 'installing'
+  | 'installFailed';
 
-export interface UpdateProgressPayload {
+export interface UpdateStatus {
+  revision: number;
+  phase: UpdatePhase;
+  version: string | null;
+  downloaded: number;
+  total: number | null;
   percent: number;
-  downloaded?: number;
-  total?: number;
 }
+
+const initial: UpdateStatus = {
+  revision: -1,
+  phase: 'idle',
+  version: null,
+  downloaded: 0,
+  total: null,
+  percent: 0,
+};
+
+export type UpdatePrompt = 'download' | 'install';
 
 export function useUpdater() {
-  const { t } = useTranslation();
-  const { showToast } = useToast();
-  const [showUpdateDialog, setShowUpdateDialog] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateAvailablePayload | null>(null);
-  const [currentVersion, setCurrentVersion] = useState('');
-  const [downloadProgress, setDownloadProgress] = useState(0);
-  const [downloadedBytes, setDownloadedBytes] = useState(0);
-  const [totalBytes, setTotalBytes] = useState(0);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [isInstalling, setIsInstalling] = useState(false);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [isReadyToRestart, setIsReadyToRestart] = useState(false);
-  const showUpdateDialogRef = useRef(false);
-
-  useEffect(() => {
-    showUpdateDialogRef.current = showUpdateDialog;
-  }, [showUpdateDialog]);
+  const [status, setStatus] = useState(initial);
+  const [prompt, setPrompt] = useState<UpdatePrompt | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const pending = useRef(false);
+  const { phase, version } = status;
 
   useEffect(() => {
     let disposed = false;
-    let unlisteners: UnlistenFn[] = [];
-
-    async function setupUpdater() {
-      try {
-        const version = await invoke<string>('get_app_version');
-        if (!disposed) setCurrentVersion(version);
-      } catch (error) {
-        console.error('Failed to get app version:', error);
-      }
-
-      const nextUnlisteners = await Promise.all([
-        listen<UpdateAvailablePayload>('update-available', (event) => {
-          setUpdateInfo(event.payload);
-          setShowUpdateDialog(true);
-        }),
-        listen<UpdateAvailablePayload>('update-detected', (event) => {
-          setUpdateInfo(event.payload);
-          showToast(t('updater.newVersionDetected', { version: event.payload.version }));
-        }),
-        listen<UpdateProgressPayload>('update-progress', (event) => {
-          setDownloadProgress(event.payload.percent);
-          setDownloadedBytes(event.payload.downloaded || 0);
-          setTotalBytes(event.payload.total || 0);
-          setIsDownloading(true);
-        }),
-        listen('update-installing', () => {
-          setIsInstalling(true);
-          setDownloadProgress(100);
-          setIsDownloading(false);
-        }),
-        listen('update-installed', () => {
-          setIsReadyToRestart(true);
-          setIsInstalling(false);
-          setShowUpdateDialog(true);
-        }),
-        listen<string>('update-not-available', (event) => {
-          showToast(t('updater.noUpdateAvailable', { version: event.payload }));
-        }),
-        listen<string>('update-error', (event) => {
-          setUpdateError(event.payload);
-          setIsDownloading(false);
-          setIsInstalling(false);
-          if (!showUpdateDialogRef.current) {
-            showToast(t('updater.checkFailed'));
-          }
-        }),
-      ]);
-
-      if (disposed) {
-        nextUnlisteners.forEach((unlisten) => unlisten());
-      } else {
-        unlisteners = nextUnlisteners;
-      }
+    let unlisten: UnlistenFn | undefined;
+    const apply = (next: UpdateStatus) => {
+      if (disposed || !next) return;
+      // The snapshot can arrive after a newer event, including after a WebView reload.
+      setStatus((prev) => (next.revision > prev.revision ? next : prev));
+    };
+    async function subscribe() {
+      const cleanup = await listen<UpdateStatus>('app-update-status', ({ payload }) =>
+        apply(payload)
+      );
+      if (disposed) return cleanup();
+      unlisten = cleanup;
+      apply(await invoke<UpdateStatus>('app_update_status'));
     }
-
-    void setupUpdater();
-
+    void subscribe().catch((error) => console.error('Update subscription failed', error));
     return () => {
       disposed = true;
-      unlisteners.forEach((unlisten) => unlisten());
-      unlisteners = [];
+      unlisten?.();
     };
-  }, [showToast, t]);
-
-  const closeDialog = useCallback(() => {
-    setShowUpdateDialog(false);
   }, []);
 
-  const openUpdateDialog = useCallback(() => {
-    if (updateInfo || isReadyToRestart) {
-      setShowUpdateDialog(true);
-    }
-  }, [isReadyToRestart, updateInfo]);
+  useEffect(() => {
+    setPrompt(phase === 'ready' ? 'install' : null);
+    setNotice(
+      phase === 'current'
+        ? 'updater.noUpdateAvailable'
+        : phase === 'checkFailed' || phase === 'downloadFailed' || phase === 'installFailed'
+          ? 'updater.' + phase
+          : null
+    );
+  }, [phase, version]);
 
-  const downloadAndInstall = useCallback(async () => {
-    setShowUpdateDialog(true);
-    setIsDownloading(true);
-    setDownloadProgress(0);
-    setDownloadedBytes(0);
-    setTotalBytes(0);
-    setUpdateError(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
+  async function request(action: 'check' | UpdatePrompt) {
+    if (pending.current) return;
+    pending.current = true;
+    setNotice(null);
     try {
-      await invoke('download_and_install_update');
-    } catch (error) {
-      setUpdateError(String(error));
-      setIsDownloading(false);
+      if (action === 'check') await invoke('check_app_update');
+      else
+        await invoke(action === 'download' ? 'download_app_update' : 'install_app_update', {
+          version,
+        });
+    } catch {
+      // A command can fail before the backend has emitted a status (e.g. IPC failure).
+      // Don't undo a newer transition if this request was stale.
+      const failed = `${action}Failed` as const;
+      setStatus((prev) => (prev.revision === status.revision ? { ...prev, phase: failed } : prev));
+      setNotice('updater.' + failed);
+    } finally {
+      pending.current = false;
     }
-  }, []);
+  }
 
-  const restartApp = useCallback(async () => {
-    setUpdateError(null);
-    try {
-      await invoke('restart_app');
-    } catch (error) {
-      setUpdateError(String(error));
+  function activate() {
+    switch (phase) {
+      case 'idle':
+      case 'current':
+      case 'checkFailed':
+        void request('check');
+        break;
+      case 'available':
+      case 'downloadFailed':
+        setPrompt('download');
+        break;
+      case 'ready':
+      case 'installFailed':
+        setPrompt('install');
+        break;
     }
-  }, []);
+  }
 
-  return {
-    showUpdateDialog,
-    updateInfo,
-    currentVersion,
-    downloadProgress,
-    downloadedBytes,
-    totalBytes,
-    isDownloading,
-    isInstalling,
-    updateError,
-    isReadyToRestart,
-    closeDialog,
-    downloadAndInstall,
-    openUpdateDialog,
-    restartApp,
-  };
+  function confirm() {
+    setPrompt(null);
+    if (!version) return;
+    if (prompt === 'download' && (phase === 'available' || phase === 'downloadFailed')) {
+      void request('download');
+    }
+    if (prompt === 'install' && (phase === 'ready' || phase === 'installFailed')) {
+      void request('install');
+    }
+  }
+
+  return { status, prompt, notice, activate, confirm, dismiss: () => setPrompt(null) };
 }

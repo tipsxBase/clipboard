@@ -6,6 +6,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type EventCallback } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RootLayout } from './index';
+import { workspace } from '@/features/workspace/registry';
+import { createStore } from 'zustand/vanilla';
+import type { CollectionClient } from '@/features/workspace/collection';
 import openCodeLicense from '../../../licenses/OpenCode-MIT.txt?raw';
 
 vi.hoisted(() => {
@@ -35,7 +38,20 @@ let rejectWrite: boolean;
 const listeners = new Map<string, EventCallback<unknown>>();
 const emit = (event: string, payload?: unknown) =>
   act(async () => listeners.get(event)?.({ event, id: 0, payload }));
-const updateDialog = () => document.querySelector('[role="alertdialog"]');
+const updateDialog = () => document.querySelector('[role="dialog"]');
+const railUpdate = () =>
+  container.querySelector<HTMLButtonElement>('.workspace-rail [data-update-phase]')!;
+const clickUpdate = () => act(async () => railUpdate().click());
+const update = (revision: number, phase: string, extra = {}) =>
+  emit('app-update-status', {
+    revision,
+    phase,
+    version: '0.8.1',
+    downloaded: 0,
+    total: null,
+    percent: 0,
+    ...extra,
+  });
 const updateButton = (label: string) =>
   [...(updateDialog()?.querySelectorAll('button') ?? [])].find(
     (button) => button.textContent === label
@@ -58,6 +74,8 @@ beforeEach(async () => {
   vi.mocked(invoke)
     .mockReset()
     .mockImplementation(async (command, args) => {
+      if (command === 'rail_tooltip') return true;
+      if (command === 'app_update_status') return { revision: 0, phase: 'idle', version: null };
       if (command === 'get_config') {
         return {
           shortcut: 'CommandOrControl+Shift+V',
@@ -83,7 +101,9 @@ beforeEach(async () => {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  const router = createMemoryRouter([{ path: '/', element: <RootLayout /> }]);
+  const router = createMemoryRouter([
+    { path: '/', element: <RootLayout />, children: [{ path: 'extensions/:instanceId' }] },
+  ]);
   await act(async () => root.render(<RouterProvider router={router} />));
 });
 
@@ -116,28 +136,242 @@ it('prevents file drops from navigating the workspace', () => {
   expect(drop(['text/plain'])).toBe(true);
 });
 
-it('opens the update dialog from the tray and keeps it open through retry and installation', async () => {
-  const release = { current_version: '0.6.1', version: '0.6.3' };
-  await emit('update-available', release);
-  expect(updateDialog()?.textContent).toContain('v0.6.3');
-  vi.mocked(invoke).mockRejectedValueOnce(new Error('Download interrupted'));
-  await act(async () => updateButton('updater.downloadNow').click());
-  expect(updateDialog()?.textContent).toContain('Download interrupted');
+it('keeps automatic checks silent and reports no updates for a manual check', async () => {
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.check');
+  await update(1, 'checking');
+  await update(2, 'idle');
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  await clickUpdate();
+  expect(invoke).toHaveBeenCalledWith('check_app_update');
+  await update(3, 'checking');
+  expect(railUpdate().getAttribute('aria-disabled')).toBe('true');
+  await clickUpdate();
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'check_app_update')).toHaveLength(
+    1
+  );
+  await update(4, 'current');
+  expect(container.querySelector('[role="status"]')?.textContent).toBe('updater.noUpdateAvailable');
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.check');
+  expect(updateDialog()).toBeNull();
+});
 
-  await act(async () => updateButton('updater.retry').click());
-  await emit('update-progress', { percent: 50 });
-  await emit('update-available', release);
-  expect(updateDialog()?.textContent).toContain('50%');
-  await emit('update-installing');
-  expect(updateDialog()?.textContent).toContain('updater.installing');
-  await emit('update-installed');
-  expect(updateDialog()?.textContent).toContain('updater.readyToRestart');
-  await act(async () => updateButton('updater.restartNow').click());
-
+it('requires confirmation, keeps the workspace usable, and only installs after explicit consent', async () => {
+  await update(1, 'available');
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.downloadNow');
+  expect(updateDialog()).toBeNull();
+  await clickUpdate();
+  expect(updateDialog()?.textContent).toContain('updater.downloadTitle');
+  await act(async () => updateButton('updater.cancel').click());
+  expect(invoke).not.toHaveBeenCalledWith('download_app_update', expect.anything());
+  await clickUpdate();
+  await act(async () => updateButton('updater.confirmDownload').click());
+  expect(invoke).toHaveBeenCalledWith('download_app_update', { version: '0.8.1' });
+  await update(2, 'downloading');
+  expect(updateDialog()).toBeNull();
+  expect(container.querySelector('[data-board-blocked]')?.getAttribute('data-board-blocked')).toBe(
+    'false'
+  );
+  const ring = () => railUpdate().querySelector('[role="progressbar"]')!;
+  expect(ring().getAttribute('aria-valuenow')).toBeNull();
+  await update(3, 'downloading', { downloaded: 16384 });
+  expect(railUpdate().getAttribute('aria-label')).toContain('16 KB');
+  await update(4, 'downloading', { downloaded: 32768, total: 104857600 });
+  expect(railUpdate().getAttribute('aria-label')).toContain('32 KB / 100.0 MB · <1%');
+  await update(5, 'downloading', { downloaded: 26214400, total: 104857600, percent: 25 });
+  expect(ring().getAttribute('aria-valuenow')).toBe('25');
+  expect(ring().querySelector('[stroke-dashoffset]')?.getAttribute('stroke-dashoffset')).toBe('75');
+  await update(2, 'available');
+  await clickUpdate();
+  expect(updateDialog()).toBeNull();
   expect(
-    vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_and_install_update')
+    vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_app_update')
+  ).toHaveLength(1);
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('button[aria-label="knowledge.collapseSidebar"]')!
+      .click()
+  );
+  expect(container.querySelector('[data-sidebar="collapsed"]')).not.toBeNull();
+  await update(6, 'verifying');
+  expect(updateDialog()).toBeNull();
+  await update(7, 'ready');
+  expect(updateDialog()?.textContent).toContain('updater.readyTitle');
+  await act(async () => updateButton('updater.later').click());
+  expect(updateDialog()).toBeNull();
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.installUpdate');
+  await update(8, 'ready');
+  expect(updateDialog()).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith('install_app_update', expect.anything());
+  await clickUpdate();
+  await act(async () => updateButton('updater.installRestart').click());
+  expect(invoke).toHaveBeenCalledWith('install_app_update', { version: '0.8.1' });
+});
+
+it('offers a retry even if the command fails before reporting its first chunk', async () => {
+  await update(1, 'available');
+  await clickUpdate();
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('Request failed'));
+  await act(async () => updateButton('updater.confirmDownload').click());
+  expect(railUpdate().getAttribute('data-update-phase')).toBe('downloadFailed');
+  expect(updateDialog()).toBeNull();
+  await clickUpdate();
+  expect(updateDialog()?.textContent).toContain('updater.downloadTitle');
+});
+
+it('retries the failed step and never silently starts another download', async () => {
+  await update(1, 'checkFailed');
+  await clickUpdate();
+  expect(invoke).toHaveBeenCalledWith('check_app_update');
+  await update(2, 'available');
+  await clickUpdate();
+  await act(async () => updateButton('updater.confirmDownload').click());
+  await update(3, 'downloadFailed');
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.downloadFailed');
+  await clickUpdate();
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_app_update')
+  ).toHaveLength(1);
+  await act(async () => updateButton('updater.confirmDownload').click());
+  await update(4, 'downloading');
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.preparingDownload');
+  await update(5, 'ready');
+  await act(async () =>
+    updateDialog()!.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')!.click()
+  );
+  expect(updateDialog()).toBeNull();
+  await update(6, 'installFailed');
+  expect(railUpdate().getAttribute('aria-label')).toBe('updater.installFailed');
+  await clickUpdate();
+  await act(async () => updateButton('updater.installRestart').click());
+  expect(invoke).toHaveBeenCalledWith('install_app_update', { version: '0.8.1' });
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_app_update')
   ).toHaveLength(2);
-  expect(invoke).toHaveBeenCalledWith('restart_app');
+});
+
+function stubTooltipObserver() {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
+}
+
+it.each(['canvas', 'drawio'])(
+  'anchors native hints to each icon with the %s sidebar expanded or collapsed',
+  async (editor) => {
+    stubTooltipObserver();
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    let handle!: ReturnType<typeof workspace.register>;
+    await act(async () => {
+      handle = workspace.register({
+        installation: 'clipo.' + editor,
+        view: 'board',
+        title: editor,
+        activity: { title: editor, icon: 'network' },
+        create: () => ({
+          collection: createStore<CollectionClient | null>(() => null),
+          attach: () => () => {},
+          dispose: vi.fn(),
+        }),
+      });
+      workspace.activate(workspace.store.getState().entries.find((e) => e.title === editor)!.id);
+    });
+    const button = (label: string) =>
+      container.querySelector<HTMLElement>('[aria-label="' + label + '"]')!;
+    try {
+      await act(async () => button(editor).click());
+      for (const toggle of ['knowledge.collapseSidebar', 'knowledge.expandSidebar']) {
+        await act(async () => button(toggle).click());
+        for (const label of [
+          editor,
+          'knowledge.tabClipboard',
+          'plugins.title',
+          'actions.settings',
+          'updater.check',
+        ]) {
+          const icon = button(label);
+          icon.getBoundingClientRect = () => new DOMRect(6, 120, 36, 36);
+          await act(async () => icon.focus());
+          expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', {
+            hint: {
+              text: label,
+              right: 42,
+              center: 138,
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+              dark: false,
+            },
+          });
+          expect(container.querySelector('header')?.textContent).toBe(
+            toggle === 'knowledge.collapseSidebar' ? editor : ''
+          );
+          expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(label);
+          await act(async () => icon.blur());
+          expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', { hint: null });
+        }
+      }
+      expect(invoke).not.toHaveBeenCalledWith('board_layout', expect.anything());
+    } finally {
+      await act(async () => handle.unregister());
+    }
+  }
+);
+
+it('drops superseded native hints and clears the last one on blur', async () => {
+  stubTooltipObserver();
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  const [first, second, third] = container.querySelectorAll<HTMLElement>('.workspace-rail nav a');
+  let settle!: (shown: boolean) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      settle = resolve;
+    })
+  );
+  await act(async () => first.focus());
+  await act(async () => second.focus());
+  await act(async () => third.focus());
+  await act(async () => settle(true));
+  const calls = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === 'rail_tooltip');
+  expect(calls()).toHaveLength(2);
+  expect(calls()[1][1]).toMatchObject({ hint: { text: third.getAttribute('aria-label') } });
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'));
+  });
+  expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', { hint: null });
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+});
+
+it('shows a single accessible tooltip for each rail icon without a native title', async () => {
+  stubTooltipObserver();
+  const controls = container.querySelectorAll<HTMLElement>('.workspace-rail :is(a, button)');
+  expect(controls).toHaveLength(6);
+  for (const control of controls) {
+    expect(control.hasAttribute('title')).toBe(false);
+    await act(async () => control.focus());
+    const tips = document.querySelectorAll('[role="tooltip"]');
+    expect(tips).toHaveLength(1);
+    expect(tips[0].textContent).toBe(control.getAttribute('aria-label'));
+    expect(control.getAttribute('aria-describedby')).toBe(tips[0].id);
+    await act(async () => control.blur());
+  }
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+});
+
+it('groups plugins, settings and updates in order at the bottom of the rail', async () => {
+  const settings = container.querySelector('button[aria-label="actions.settings"]')!;
+  const plugins = settings.previousElementSibling!;
+  expect(plugins.getAttribute('href')).toBe('/plugins');
+  expect(plugins.previousElementSibling?.tagName).toBe('NAV');
+  expect(settings.nextElementSibling?.querySelector('[data-update-phase]')).toBe(railUpdate());
+  expect(railUpdate().parentElement?.nextElementSibling).toBeNull();
+  await openSettings();
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).not.toContain('plugins.title');
+  expect(dialog.textContent).not.toContain('plugins.market');
 });
 
 it('shows 30 days by default and sends the edited retention through Settings', async () => {

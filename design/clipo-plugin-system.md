@@ -31,7 +31,9 @@
 
 #### 插件管理
 
-「已安装」是默认页，按安装状态统一展示内置、文件导入和市场下载的插件。启用与停用的条目均可搜索，未安装的条目不出现。卸载后立即移出列表。按名称和完整标识筛选时，空列表与无匹配结果分别提示。安装、文件导入及官方包缺失修复统一放在「插件市场」。切换页面清空搜索，不触发网络请求。首次主动刷新通过后显示下载操作。重启时会在本地重新验签并恢复列表。
+左下角设置上方的「插件」打开独立页面 `/plugins`，共用工作区的侧栏、收起按钮和历史导航。「已安装」是默认页，按安装状态统一展示内置、文件导入和市场下载的插件。启用与停用的条目均可搜索，未安装的条目不出现。卸载后立即移出列表。按名称和完整标识筛选时，空列表与无匹配结果分别提示。安装及官方包缺失修复位于「插件市场」。右上角提供统一的导入入口和手动刷新按钮。切换页面清空搜索，不触发网络请求。首次主动刷新通过后显示下载操作。插件侧栏底部保留投稿指南，索引验签在后台完成。刷新失败时显示提示并保留上次有效列表。重启时会在本地重新验签并恢复列表。
+
+「可用更新」与导航角标共用最近验签通过的索引和当前安装状态，仅列出版本更高的兼容条目。缺包走市场修复。绘图插件与文本插件分别通过 `download_plugin_view`、`download_text_plugin` 的进度通道上报已接收字节占包大小的百分比，100% 后继续校验。切换页面不会取消下载。「已安装」和「可用更新」可切换本地保留版本，切换后需重新授权。点击卡片查看版本、发布者和权限，无法与目录摘要匹配的本地包不借用同名发布者身份。
 
 #### CLPX 统一安装包
 
@@ -41,7 +43,7 @@
 
 #### 第三方独立工作区视图
 
-macOS 本地导入使用[开发 SDK](../plugin-sdk/README.md#standalone-workspace-views)和[任务清单示例](../plugin-sdk/checklist.ts)。包仅含 manifest.json 和 main.js。`contributes.view.type` 为 `standalone` 时只允许 `workspace.view`，为 `collection` 时按顺序声明 `workspace.view`、`storage.private`。可选 activity 在启用后注册一级菜单，省略则进入「扩展」。沿用四种宿主图标。第三方脚本禁止 clipo.*、HTML、混用文本权限和额外能力。旧 JS 和线上脚本入口只接受 selectedText。市场签名策略和官方绘图安装保持不变。
+macOS 本地导入使用[开发 SDK](../plugin-sdk/README.md#standalone-workspace-views)和[任务清单示例](../plugin-sdk/checklist.ts)。包仅含 manifest.json 和 main.js。`contributes.view.type` 为 `standalone` 时只允许 `workspace.view`，为 `collection` 时按顺序声明 `workspace.view`、`storage.private`。可选 activity 在启用后注册一级菜单，省略则从「插件 → 已安装」打开。沿用四种宿主图标。第三方脚本禁止 clipo.*、HTML、混用文本权限和额外能力。旧 JS 和线上脚本入口只接受 selectedText。市场签名策略和官方绘图安装保持不变。
 
 - [安装记录](../src-tauri/src/plugins/local.rs)沿用 current.json。local_plugins 列表给视图条目返回 contributes。宿主分别核对视图和文本授权。默认停用，更新或切换版本需要重新启用。启用只注册入口，用户打开后才会执行。
 - 仅 main 可调用 [plugin_view_event](../src-tauri/src/plugins/standalone.rs)，请求包含 id、digest 和 event。临时视图首次 state 和 action 为 null，values 为空。后续提交上一轮状态、操作键及当前表单字符串。每次在独立 QuickJS 子进程运行，输出仅为 state 和 blocks。执行前后校验当前包、用途及授权。停用、安装替换、卸载或更新中的旧调用会被取消，重新启用同一摘要也不能接收旧响应。
@@ -78,7 +80,7 @@ macOS 本地导入使用[开发 SDK](../plugin-sdk/README.md#standalone-workspac
 - [预览版 TypeScript API](../src/features/plugins/textApi.ts) 定义同步转换函数 TextTransform、静态清单 TextPluginManifest 和打包函数 packageTextPlugin。输入为单条文本或日期，输出必须是原始字符串。入口为独立的 JS 函数表达式，不能依赖外部模块或闭包。异步返回值与对象会被拒绝。
 - [JSON Format 源文件](../src-tauri/src/plugins/json-format.js) 是可从本地安装的完整样例。首行是双斜杠、一个空格和单行 JSON。清单依次包含 id、name、version、apiVersion 和 permissions。JSON Format 分别为 clipo.json-format、JSON Format、1.0.0、1 和只含 selectedText 的数组。正文使用 LF 换行，保留文件末尾换行。
 - 调用 packageTextPlugin(manifest, expression) 可生成单文件内容。参见[字节一致性测试](../src/features/plugins/textCommands.test.ts)。宿主对照应用内嵌字节进行校验，修改代码、清单、换行或 BOM 都会导致拒绝。新的非官方文本包使用上面的 P4 独立入口。清单匹配或计算摘要本身不授予信任。
-- [安装记录](../src-tauri/src/plugins/package.rs) 位于 StoragePaths 根目录下的 json-format.plugin.json、daily.plugin.json、canvas.plugin.json 和 drawio.plugin.json。旧 selection.plugin.json 保留在磁盘上，当前宿主不读取或执行。临时文件写完并同步后原子落盘。默认停用。设置页统一使用「安装」「启用」「停用」「卸载」，权限范围在各插件说明中展示。点击「启用」即授权，创建每日笔记仍须逐次确认。启用后记录 enabled 及 approvedDigest（包的 SHA-256）。停用清除授权，卸载移除记录。启动时重新验证包和摘要，错误摘要视为停用，未知或损坏的包标为失效。拒绝覆盖已安装的包。
+- [安装记录](../src-tauri/src/plugins/package.rs) 位于 StoragePaths 根目录下的 json-format.plugin.json、daily.plugin.json、canvas.plugin.json 和 drawio.plugin.json。旧 selection.plugin.json 保留在磁盘上，当前宿主不读取或执行。临时文件写完并同步后原子落盘。默认停用。插件页统一使用「安装」「启用」「停用」「卸载」，权限范围在各插件说明中展示。点击「启用」即授权，创建每日笔记仍须逐次确认。启用后记录 enabled 及 approvedDigest（包的 SHA-256）。停用清除授权，卸载移除记录。启动时重新验证包和摘要，错误摘要视为停用，未知或损坏的包标为失效。拒绝覆盖已安装的包。
 
 [Draw.io](clipo-plugin-workspace-p3.md#p36-drawio) 使用 clipo.drawio 1.1.0 或 1.1.1，声明 workspace.view、storage.private 和 editor.drawing。其清单、页面和固定发行包摘要一并参与授权，插件标识仅在创建会话时由主视图选择。其后宿主按会话解析存储空间。
 
@@ -165,10 +167,10 @@ JSON Format 和每日笔记使用同一安装流程和各自独立的启用与�
 
 ### 管理与日常使用
 
-- 在现有设置对话框中增加「插件」管理页。空状态提供「从本地安装」和开发文档入口。列表显示名称、来源、版本、运行状态和最近一次失败原因，可查看权限、停用、更新、回退、卸载。搜索和状态筛选仅在当前页面生效。
+- 左下角独立的「插件」管理页在空状态下提供「浏览插件市场」入口。列表显示名称、来源、版本、运行状态和最近一次失败原因，可查看权限、停用、更新、回退、卸载。搜索和状态筛选仅在当前页面生效。
 - 安装时先展示静态信息、来源可信度、所需数据及可产生的操作。安装后默认未启用。启用时逐项展示权限范围，拒绝必要权限则继续停用。授权和写入确认是两个独立动作。
 - 快捷操作中内置项保持原顺序，插件项单独分组并显示提供者。同名命令可区分，键盘和鼠标走同一分发入口。无适用命令时隐藏分组。运行中显示进度、允许取消，错误只影响该操作。
-- 工作区图标栏保留剪贴板、知识库、聊天和底部设置。独立插件页面汇总到一个「扩展」入口，按需展示。知识库面板留在当前模块。遵循现有桌面工作台的窗口控制、历史导航和离开确认。
+- 工作区图标栏保留剪贴板、知识库、聊天和底部设置。声明 activity 的插件单独显示，其他独立视图从「插件」页进入。知识库面板留在当前模块。遵循现有桌面工作台的窗口控制、历史导航和离开确认。
 - 停用后撤掉入口和订阅，关闭该插件的临时预览。若正位于独立插件页面，显示宿主占位页和返回按钮。历史记录指向已卸载视图时也可返回。卸载保留用户创建的笔记，私有数据单独询问是否清除。
 
 ## 运行架构

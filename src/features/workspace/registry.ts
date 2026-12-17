@@ -147,7 +147,7 @@ export function createWorkspace() {
     activate,
     close,
     rememberModule(path: string) {
-      if (['/', '/knowledge', '/knowledge/trash', '/chat'].includes(path)) source = path;
+      if (['/', '/knowledge', '/knowledge/trash', '/chat', '/plugins'].includes(path)) source = path;
     },
     get source() {
       return source;

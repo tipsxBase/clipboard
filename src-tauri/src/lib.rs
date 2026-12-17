@@ -15,6 +15,7 @@ mod opencode_mcp;
 mod opencode_sidecar;
 mod opencode_tools;
 mod popup;
+mod rail_tooltip;
 mod rules;
 mod screen_recording;
 mod screenshot;
@@ -23,6 +24,7 @@ mod state;
 mod storage_paths;
 mod sync_commands;
 mod tray;
+mod updates;
 mod utils;
 mod window_capture;
 
@@ -44,7 +46,6 @@ use crate::popup::{dismiss_clipboard_popup, toggle_popup};
 use crate::state::AppState;
 use crate::storage_paths::StoragePaths;
 use crate::utils::write_to_clipboard;
-use tauri_plugin_updater::UpdaterExt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -107,6 +108,7 @@ pub fn run() {
             {
                 #[cfg(target_os = "macos")]
                 let _ = view.run_on_main_thread(|| editor_keys::route_to_editor(false));
+                rail_tooltip::dismiss(&view.window());
                 view.state::<plugins::ui::UiHost>().release(&view.window(), None);
             }
         })
@@ -161,95 +163,6 @@ pub fn run() {
             // 启动时清理过期文件（超过 24 小时）
             let _ = file_manager.cleanup_expired_files(std::time::Duration::from_secs(24 * 3600));
 
-            // 启动时自动检查更新（延迟 10 秒避免阻塞启动）
-            // 只通知用户有更新，不自动下载
-            let update_check_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                log::info!("Auto checking for updates on startup...");
-
-                if let Ok(updater) = update_check_handle.updater() {
-                    match updater.check().await {
-                        Ok(Some(_update)) => {
-                            // 只通知用户有更新可用，不自动下载
-                            // 用户可以从托盘点击查看详情并手动更新
-                            log::info!(
-                                "Update available on startup: {} (current: {})",
-                                _update.version,
-                                update_check_handle.package_info().version
-                            );
-                            // 保存更新信息到 state
-                            let state = update_check_handle.state::<AppState>();
-                            if let Ok(mut update_info) = state.update_info.lock() {
-                                *update_info = Some(crate::state::UpdateInfo {
-                                    version: _update.version.to_string(),
-                                    current_version: update_check_handle.package_info().version.to_string(),
-                                });
-                            }
-                            // 更新托盘菜单显示更新提示
-                            let _ = crate::tray::update_version_menu_item(&update_check_handle, true);
-                            let _ = update_check_handle.emit(
-                                "update-detected",
-                                serde_json::json!({
-                                    "version": _update.version.to_string(),
-                                    "current_version": update_check_handle.package_info().version.to_string(),
-                                }),
-                            );
-                        }
-                        Ok(None) => {
-                            log::info!("App is up to date on startup");
-                        }
-                        Err(e) => {
-                            log::warn!("Startup update check failed: {}", e);
-                        }
-                    }
-                }
-            });
-
-            // 定时检查更新（每天一次）
-            let scheduled_update_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    // 每 24 小时检查一次
-                    tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
-                    log::info!("Scheduled update check...");
-
-                    if let Ok(updater) = scheduled_update_handle.updater() {
-                        match updater.check().await {
-                            Ok(Some(_update)) => {
-                                log::info!(
-                                    "Scheduled check found update: {}",
-                                    _update.version
-                                );
-                                // 保存更新信息到 state
-                                let state = scheduled_update_handle.state::<AppState>();
-                                if let Ok(mut update_info) = state.update_info.lock() {
-                                    *update_info = Some(crate::state::UpdateInfo {
-                                        version: _update.version.to_string(),
-                                        current_version: scheduled_update_handle.package_info().version.to_string(),
-                                    });
-                                }
-                                // 更新托盘菜单显示更新提示
-                                let _ = crate::tray::update_version_menu_item(&scheduled_update_handle, true);
-                                let _ = scheduled_update_handle.emit(
-                                    "update-detected",
-                                    serde_json::json!({
-                                        "version": _update.version.to_string(),
-                                        "current_version": scheduled_update_handle.package_info().version.to_string(),
-                                    }),
-                                );
-                            }
-                            Ok(None) => {
-                                log::info!("Scheduled check: app is up to date");
-                            }
-                            Err(e) => {
-                                log::warn!("Scheduled update check failed: {}", e);
-                            }
-                        }
-                    }
-                }
-            });
-
             // 将状态交给 Tauri 管理
             app.manage(plugins::PluginHost::default());
             app.manage(plugins::workspace::WorkspaceHost::default());
@@ -278,8 +191,8 @@ pub fn run() {
                 file_manager: file_manager.clone(),
                 storage_paths: Arc::new(storage_paths),
                 rules_engine: rules_engine.clone(),
-                update_info: Arc::new(Mutex::new(None)),
             });
+            updates::setup(app.handle());
             sync_commands::install(app.handle());
 
             if let Err(error) =
@@ -379,44 +292,10 @@ pub fn run() {
                         }
                     }
                     "check_update" => {
-                        // 打开主窗口显示更新对话框
                         show_main_window(app);
-
                         let handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            if let Ok(updater) = handle.updater() {
-                                log::info!("User requested update check...");
-                                match updater.check().await {
-                                    Ok(Some(_update)) => {
-                                        log::info!(
-                                            "Update available: {} (current: {})",
-                                            _update.version,
-                                            handle.package_info().version
-                                        );
-                                        // 只通知前端，不自动下载，让用户选择
-                                        let _ = handle.emit(
-                                            "update-available",
-                                            serde_json::json!({
-                                                "version": _update.version.to_string(),
-                                                "current_version": handle.package_info().version.to_string(),
-                                            }),
-                                        );
-                                    }
-                                    Ok(None) => {
-                                        log::info!("No update available");
-                                        let _ = handle.emit(
-                                            "update-not-available",
-                                            handle.package_info().version.to_string(),
-                                        );
-                                    }
-                                    Err(e) => {
-                                        log::error!("Failed to check for updates: {}", e);
-                                        let _ = handle.emit("update-error", e.to_string());
-                                    }
-                                }
-                            } else {
-                                log::error!("Failed to get updater");
-                            }
+                            updates::check(&handle, true).await;
                         });
                     }
                     _ => {}
@@ -491,6 +370,7 @@ pub fn run() {
             create_clipboard_snippet,
             delete_item,
             main_window::main_window_controls_center,
+            rail_tooltip::rail_tooltip,
             editor_keys::markdown_editor_focus,
             toggle_sensitive,
             toggle_pin,
@@ -564,10 +444,12 @@ pub fn run() {
             add_rule,
             update_rule,
             delete_rule,
-            download_and_install_update,
+            updates::app_update_status,
+            updates::check_app_update,
+            updates::download_app_update,
+            updates::install_app_update,
             set_recording_shortcut,
             set_recording_screenshot_shortcut,
-            restart_app,
             get_app_version,
             stream_agent_chat,
             cancel_agent_chat,
@@ -599,6 +481,7 @@ pub fn run() {
                         api.prevent_close();
                         window.state::<plugins::PluginHost>().cancel(None);
                         window.state::<plugins::workspace::WorkspaceHost>().cancel(None);
+                        rail_tooltip::dismiss(window);
                         dismiss_main_window(window);
                     }
                     "popup" => {
@@ -610,10 +493,16 @@ pub fn run() {
                     _ => {}
                 }
             }
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                rail_tooltip::dismiss(window);
+            }
             tauri::WindowEvent::Focused(focused) => {
                 #[cfg(target_os = "macos")]
                 if !focused && window.label() == "main" {
                     editor_keys::route_to_editor(false);
+                }
+                if !focused {
+                    rail_tooltip::dismiss(window);
                 }
                 if *focused && window.label() == "main" {
                     sync_commands::foreground(window.app_handle());

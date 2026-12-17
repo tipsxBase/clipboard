@@ -30,7 +30,7 @@ The legacy command `node scripts/prepare-views.mjs` performs a read-only check o
 
 ## CLPX local import
 
-Use **Settings → Plugins → Plugin catalog → Import plugin package** for `.clpx`, legacy `.clipoview` and macOS text `.js`. Built-in pins work without a refresh. For a later signed editor, refresh the catalog on the target device first. Each editor build now emits `dist/<id>.clpx` and `dist/bundled/<id>.clpx` alongside its legacy outputs. The [package contract](../../plugin-sdk/README.md#clpx-local-package-contract) defines the ZIP layout. Never replace the current online file with a ZIP under its old name.
+Use **Plugins → Import plugin package** for `.clpx`, legacy `.clipoview` and macOS text `.js`. Built-in pins work without a refresh. For a later signed editor, refresh the catalog on the target device first. Each editor build now emits `dist/<id>.clpx` and `dist/bundled/<id>.clpx` alongside its legacy outputs. The [package contract](../../plugin-sdk/README.md#clpx-local-package-contract) defines the ZIP layout. Never replace the current online file with a ZIP under its old name.
 
 The [reader](../src/plugins/archive.rs) verifies directory bounds, file names, sizes, CRC and entry layout before installation. It reconstructs the reviewed payload from the manifest, entry and named files. Draw.io uses the trusted resource map to restore byte order for comparison. Installed files, grants and version selection use the existing representation. The archive checksum differs from the canonical payload checksum. Signed downloads check both digests independently.
 

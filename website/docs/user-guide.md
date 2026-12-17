@@ -6,6 +6,8 @@ sidebar_position: 3
 
 ## Basic Operations
 
+Hover over an icon on the left navigation rail or focus it with Tab to see its tooltip. The bottom three buttons are **Plugins**, **Settings**, and **Check for updates**, in that order. The Plugins tooltip includes the number of available plugin updates. On macOS and Windows, native tooltips appear to the right of each icon, even when the Excalidraw or Draw.io sidebar is collapsed. They let clicks pass through to the drawing.
+
 ### Summon Interface
 
 By default, you can use the following global shortcut to summon the clipboard history panel:
@@ -76,25 +78,25 @@ Automated checks use temporary folders, synthetic conversations and local WebDAV
 
 ### Plugin catalog
 
-**Settings → Plugins** opens **Installed**, including disabled plugins. Go to **Plugin catalog** to install, import or repair plugins. Install Excalidraw or Draw.io separately. On macOS or Windows, open **Settings → Plugins → Plugin catalog**, click **Refresh official catalog**, select **Download and install** and enable the editor. You can also import a .clpx or legacy .clipoview file. It works offline afterwards. If you only used the bundled editor, download and enable it again. Saved drawings are retained. See [installation, updates and local rollback](./plugins.mdx#official-drawing-packages) for file import. Clipo verifies the catalog signature on manual refresh and checks the downloaded `.clpx` before installation. Startup rechecks the cached catalog locally. A failed refresh preserves the previous list.
+Select **Plugins** above **Settings** at the bottom left to open **Installed**, including disabled plugins. Go to **Plugin catalog** to install or repair plugins. Install Excalidraw or Draw.io separately. On macOS or Windows, open **Plugins → Plugin catalog**, click **Refresh official catalog**, select **Download and install** and enable the editor. You can also import a .clpx or legacy .clipoview file. It works offline afterwards. If you only used the bundled editor, download and enable it again. Saved drawings are retained. See [installation, updates and local rollback](./plugins.mdx#official-drawing-packages) for file import. Clipo verifies the catalog signature on manual refresh and checks the downloaded `.clpx` before installation. Startup rechecks the cached catalog locally. A failed refresh preserves the previous list.
 
-On macOS development builds, use **Import plugin package** to install local workspace views. Enable and open them from the left rail or **Extensions**. Temporary views reset on close. Collection views with private storage can manage multiple records. For example, **任务清单** 1.1.0 saves added tasks, check marks and removals. Unsubmitted input stays in memory. Disabling or uninstalling keeps saved lists. Reinstall the same content and enable it to restore access. Versions have separate data.
+On macOS development builds, use **Import plugin package** to install local workspace views. Enable and open them from the left rail or **Plugins → Installed**. Temporary views reset on close. Collection views with private storage can manage multiple records. For example, **任务清单** 1.1.0 saves added tasks, check marks and removals. Unsubmitted input stays in memory. Disabling or uninstalling keeps saved lists. Reinstall the same content and enable it to restore access. Versions have separate data.
 
 On macOS, install a text plugin from the catalog or select **Import plugin package** and choose a .clpx or legacy JS file. Enable it, choose its quick action on a non-sensitive text entry and confirm the preview to copy. Updates and rollbacks need new approval. Uninstalling a text plugin removes all installed versions. See the [plugin catalog and developer guide](./plugins.mdx).
 
 ### Format JSON with a plugin
 
-1. Open **Settings → Plugins → Plugin catalog** and install **JSON Format**. Installation leaves it disabled. Select **Enable** to grant the access described on the plugin card. Changes take effect immediately and persist across restarts.
+1. Open **Plugins → Plugin catalog** and install **JSON Format**. Installation leaves it disabled. Select **Enable** to grant the access described on the plugin card. Changes take effect immediately and persist across restarts.
 2. In the clipboard list or preview, open **Quick Actions → Format JSON · Clipo** on a saved text entry. Sensitive items, files and images are excluded. The plugin receives only the selected text.
 3. Check the preview and choose **Copy result** within two minutes of starting the action. Cancel to leave the clipboard untouched. Copying leaves the original record unchanged. If the source changed or was removed, reopen the action on the current entry.
 
-The plugin accepts valid JSON up to 256 KiB of UTF-8 input and returns up to 512 KiB. Large integers and duplicate keys are preserved. If the preview fails, check the syntax, size and nesting. Disable or uninstall in **Settings → Plugins** to revoke access and discard pending results.
+The plugin accepts valid JSON up to 256 KiB of UTF-8 input and returns up to 512 KiB. Large integers and duplicate keys are preserved. If the preview fails, check the syntax, size and nesting. Disable or uninstall in **Plugins** to revoke access and discard pending results.
 
 **Install local file** currently accepts only an exact copy of the bundled JSON Format file. If the package becomes invalid after an update, uninstall it and reinstall the bundled version, then authorize it again.
 
 ### Excalidraw
 
-In **Settings → Plugins → Plugin catalog**, install **Excalidraw** and choose **Enable**. Select **Excalidraw** in the left navigation. The entry disappears when disabled. Plugins without a dedicated activity still open under **Extensions**.
+In **Plugins → Plugin catalog**, install **Excalidraw** and choose **Enable**. Select **Excalidraw** in the left navigation. The entry disappears when disabled. Plugins without a dedicated activity open from **Plugins → Installed**.
 
 Version 1.3 opens drawings from 1.1 and 1.2 as editable freehand strokes. Opening alone keeps the original data. The first saved edit converts the drawing to an Excalidraw scene that older versions cannot read. Duplicate an old drawing before editing to keep an original. Scratchpad 1.0 only held drawings in memory.
 
@@ -108,7 +110,7 @@ Titles and scenes are encrypted locally and retained when disabled or uninstalle
 
 ### Draw.io
 
-In **Settings → Plugins → Plugin catalog**, install **Draw.io**, then select **Enable**. Open **Draw.io** from the left navigation and choose **New**. Enter a name and use the offline editor to draw a flowchart or architecture diagram.
+In **Plugins → Plugin catalog**, install **Draw.io**, then select **Enable**. Open **Draw.io** from the left navigation and choose **New**. Enter a name and use the offline editor to draw a flowchart or architecture diagram.
 
 - Search or sort the diagram list. Hover or focus a row to rename, duplicate or delete it. The sidebar shares its width with Knowledge and Excalidraw.
 - Finish editing a label and wait for the check mark beside the title before quitting or disabling the plugin. Reopen Draw.io to resume the most recently saved diagram.
@@ -117,7 +119,7 @@ In **Settings → Plugins → Plugin catalog**, install **Draw.io**, then select
 
 ### Draw in a note
 
-1. In **Settings → Plugins → Plugin catalog**, install and enable Excalidraw or Draw.io independently. If an older package is invalid, uninstall it, then reinstall and enable it.
+1. In **Plugins → Plugin catalog**, install and enable Excalidraw or Draw.io independently. If an older package is invalid, uninstall it, then reinstall and enable it.
 2. In the formatted note editor, place the cursor in an empty top-level paragraph. Open **…** in the toolbar. Under **Insert**, select **Excalidraw** or **Draw.io**, then start a new drawing or insert a copy of a workspace drawing. Only enabled plugins appear. Changes to either copy stay independent.
 3. The canvas docks below the text. You can scroll and type, use menus, or resize the window while drawing. Collapse and resume the canvas without losing your work. Choose Done to update the draft, then save the note. Cancel and confirm to discard only the drawing edits. Leaving the note prompts you about unsaved changes. Finish or cancel before switching to source mode.
 4. Double-click a drawing in its own paragraph or select it and press Enter. Completing an edit replaces only that occurrence and supports undo. Source mode shows a Markdown image link. The preview remains visible when the plugin is disabled.
@@ -126,7 +128,7 @@ In **Settings → Plugins → Plugin catalog**, install **Draw.io**, then select
 
 ### Daily notes
 
-Install **Daily Notes** under **Settings → Plugins → Plugin catalog**, then select **Enable**. Local installation accepts only an exact copy of the bundled file.
+Install **Daily Notes** under **Plugins → Plugin catalog**, then select **Enable**. Local installation accepts only an exact copy of the bundled file.
 
 **Daily Notes** receives only the local calendar date. In Knowledge, open a group's **…** menu and choose **Create daily note**. Review the group, date and Markdown heading. Confirm to create or cancel without writing. If another draft has unsaved changes, it stays open. Otherwise the new note opens. A separate request on the same day can create another note with the same title.
 

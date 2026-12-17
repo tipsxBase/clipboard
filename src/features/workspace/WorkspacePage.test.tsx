@@ -9,6 +9,7 @@ import { StrictMode, act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider, useBlocker } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PluginsPage } from '@/features/plugins/PluginSettings';
 import { WorkspaceRail } from '@/components/WorkspaceRail';
 import { WorkspacePage } from './WorkspacePage';
 import { workspace, type ViewDefinition } from './registry';
@@ -87,6 +88,7 @@ async function render(path: string, resizeSidebar = vi.fn()) {
         element: <Shell resizeSidebar={resizeSidebar} />,
         children: [
           { path: 'chat', element: <span>Chat</span> },
+          { path: 'plugins', element: <PluginsPage /> },
           { path: 'knowledge', element: <DirtyNote /> },
           { path: 'extensions/:instanceId?', element: <WorkspacePage /> },
         ],
@@ -134,7 +136,9 @@ it('shares a session across history, handles close refusal, MRU and last close',
   expect(() => workspace.register(a.definition)).toThrow(/Duplicate/);
   expect(a.path).not.toContain('private');
   await render('/chat');
-  await click('a[href="/extensions"]');
+  await click('a[href="/plugins"]');
+  expect(document.querySelector('.workspace-rail a[href="/extensions"]')).toBeNull();
+  expect(a.create).not.toHaveBeenCalled();
   await click('a[href="' + a.path + '"]');
   await act(async () => router.navigate(b.path));
   await act(async () => router.navigate(-1));
@@ -261,6 +265,29 @@ function registerCollection() {
   cleanups.push(handle.unregister);
   return { api, handle, dispose, notify: () => refresh() };
 }
+
+it('uses the activity title as the tooltip for a plugin rail icon', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
+  const { handle } = registerCollection();
+  await render(handle.path!);
+  const icon = document.querySelector<HTMLElement>('.workspace-rail a[aria-label="Drawing"]')!;
+  expect(icon.hasAttribute('title')).toBe(false);
+  await act(async () => {
+    icon.dispatchEvent(
+      Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' })
+    );
+    // Radix schedules hover opening even when the delay is zero.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Drawing');
+});
 
 it('keeps the editor mounted when the shared sidebar resizes or collapses', async () => {
   const { handle } = registerCollection();

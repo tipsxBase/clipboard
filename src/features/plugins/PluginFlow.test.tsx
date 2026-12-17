@@ -6,7 +6,9 @@ import { invoke } from '@tauri-apps/api/core';
 import fixture from '../../../plugin-sdk/packages.fixture.json';
 import type { PackageEntry } from '../../../plugin-sdk/signed';
 import { PluginPreview } from './PluginPreview';
-import { PluginSettings } from './PluginSettings';
+import { MemoryRouter, Outlet, RouterProvider, createMemoryRouter } from 'react-router-dom';
+import { WorkspaceRail } from '@/components/WorkspaceRail';
+import { PluginsPage } from './PluginSettings';
 import { WorkspaceProposal } from './WorkspaceProposal';
 import { pluginStores, usePluginStore } from './pluginStore';
 
@@ -45,7 +47,13 @@ it('restores installation state and grants access on enable', async () => {
     .mockResolvedValueOnce('disabled')
     .mockResolvedValueOnce('available');
   await usePluginStore.getState().refresh();
-  await act(async () => root.render(<PluginSettings />));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <PluginsPage />
+      </MemoryRouter>
+    )
+  );
   expect(document.querySelector('[data-plugin="json"]')).toBeNull();
   expect(document.body.textContent).toContain('plugins.noneInstalled');
   await click('plugins.market');
@@ -199,7 +207,13 @@ it('uses shared actions for Daily Notes without affecting JSON Format', async ()
     .mockResolvedValueOnce('enabled')
     .mockResolvedValueOnce('disabled')
     .mockResolvedValueOnce('available');
-  await act(async () => root.render(<PluginSettings />));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <PluginsPage />
+      </MemoryRouter>
+    )
+  );
   expect(document.querySelector('[data-plugin="daily"]')).toBeNull();
   await click('plugins.market');
   expect(document.querySelectorAll(`[data-plugin="${plugin}"] input[type=file]`)).toHaveLength(1);
@@ -232,7 +246,13 @@ it('checks catalog bytes, installs disabled, binds approval and preview to a dig
     .mockResolvedValueOnce('1')
     .mockResolvedValue(undefined);
   const { LocalPlugins } = await import('./LocalPlugins');
-  await act(async () => root.render(<LocalPlugins />));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <LocalPlugins />
+      </MemoryRouter>
+    )
+  );
   await click('plugins.market');
   await act(async () => {
     const install = [...document.querySelectorAll('button')].find(
@@ -280,7 +300,13 @@ it('shows the selected editor version, retains state on a bad update and require
   vi.mocked(invoke).mockResolvedValueOnce(original);
   await store.getState().refresh();
   expect(invoke).toHaveBeenCalledWith('editor_release', { plugin: 'canvas' });
-  await act(async () => root.render(<PluginSettings />));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <PluginsPage />
+      </MemoryRouter>
+    )
+  );
   const card = document.querySelector('[data-plugin="canvas"]')!;
   const press = async (key: string) => {
     const btn = [...card.querySelectorAll('button')].find((b) => b.textContent === key);
@@ -323,18 +349,27 @@ it('only refreshes on demand, keeps the last verified list and refuses corrupt d
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce([]);
   try {
-    await act(async () => root.render(<LocalPlugins />));
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <LocalPlugins />
+        </MemoryRouter>
+      )
+    );
     await click('plugins.market');
     expect(invoke).not.toHaveBeenCalled();
     await click('plugins.refreshMarket');
     expect(invoke).toHaveBeenCalledWith('plugin_market', { cached: false });
-    expect(document.body.textContent).toContain('plugins.officialCatalog');
     const live = useLocalPlugins.getState().market;
+    expect(live.online).toBe(true);
+    expect(document.body.textContent).not.toContain('plugins.officialCatalog');
+    expect(document.body.textContent).toContain('plugins.submitPlugin');
     await click('plugins.refreshMarket');
     expect(document.body.textContent).toContain('plugins.refreshFailed');
     expect(useLocalPlugins.getState().market).toBe(live);
     await act(async () => useLocalPlugins.getState().update(live.rows[0]));
     expect(invoke).toHaveBeenCalledWith('download_text_plugin', {
+      progress: expect.anything(),
       id: row.id,
       version: row.version,
     });
@@ -344,6 +379,7 @@ it('only refreshes on demand, keeps the last verified list and refuses corrupt d
     ]);
     await act(async () => useLocalPlugins.getState().update(live.rows[0]));
     expect(invoke).toHaveBeenLastCalledWith('download_text_plugin', {
+      progress: expect.anything(),
       id: row.id,
       version: row.version,
     });
@@ -368,7 +404,13 @@ it.each(['canvas', 'drawio'] as const)(
       store.setState({ status: 'available', version: null, fallback: null, error: false });
       useLocalPlugins.setState({ error: 'unsupported' });
       mock.mockResolvedValueOnce([row]);
-      await act(async () => root.render(<PluginSettings />));
+      await act(async () =>
+        root.render(
+          <MemoryRouter>
+            <PluginsPage />
+          </MemoryRouter>
+        )
+      );
       await click('plugins.market');
       expect(mock).not.toHaveBeenCalled();
       await click('plugins.refreshMarket');
@@ -438,7 +480,13 @@ it.each(['canvas', 'drawio'] as const)(
     const row = officialViews.find((r) => r.id === 'clipo.' + id)!;
     try {
       store.setState({ status: 'available', version: null, fallback: null, error: false });
-      await act(async () => root.render(<PluginSettings />));
+      await act(async () =>
+        root.render(
+          <MemoryRouter>
+            <PluginsPage />
+          </MemoryRouter>
+        )
+      );
       expect(document.querySelector('[data-plugin]')).toBeNull();
       expect(document.body.textContent).not.toContain('plugins.viewFile');
       expect(document.body.textContent).toContain('plugins.noneInstalled');
@@ -503,11 +551,17 @@ it('lists and searches installed plugins together without grouping by source', a
     pluginStores.daily.setState({ status: 'enabled' });
     pluginStores.canvas.setState({ status: 'disabled', version: '1.4.1' });
     pluginStores.drawio.setState({ status: 'available' });
-    await act(async () => root.render(<PluginSettings />));
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <PluginsPage />
+        </MemoryRouter>
+      )
+    );
     expect(document.querySelectorAll('[data-plugin]')).toHaveLength(2);
     expect(document.body.textContent).toContain('Word Count');
     expect(document.body.textContent).not.toMatch(
-      /plugins\.(drawingEditors|bundled|available|empty|importPackage)/
+      /plugins\.(drawingEditors|bundled|available|empty)/
     );
     const input = document.querySelector<HTMLInputElement>('input[aria-label="plugins.search"]')!;
     const search = (query: string) =>
@@ -562,7 +616,13 @@ it.each(['text', 'standalone', 'clipo.canvas', 'clipo.drawio'])(
         .mockResolvedValueOnce(
           local ? [item] : { version: '1.4.1', status: 'disabled', fallback: null }
         );
-      await act(async () => root.render(<PluginSettings />));
+      await act(async () =>
+        root.render(
+          <MemoryRouter>
+            <PluginsPage />
+          </MemoryRouter>
+        )
+      );
       await click('plugins.market');
       await click('plugins.importPackage');
       expect(document.querySelector('[role=alert]')).toBeNull();
@@ -576,7 +636,7 @@ it.each(['text', 'standalone', 'clipo.canvas', 'clipo.drawio'])(
         local ? 'local_plugins' : 'editor_release',
       ]);
       expect(document.body.textContent).toContain('plugins.enable');
-      expect(document.body.textContent).not.toContain('plugins.importPackage');
+      expect(document.body.textContent).toContain('plugins.importPackage');
       if (id === 'standalone') {
         expect(document.body.textContent).toContain('plugins.standaloneScope');
         expect(document.body.textContent).not.toContain('plugins.localScope');
@@ -607,5 +667,166 @@ it('restores the verified catalog without downloading and retains it on refresh 
     expect(invoke).toHaveBeenCalledTimes(2);
   } finally {
     useLocalPlugins.setState(previous);
+  }
+});
+
+it('counts only newer verified releases and keeps text download progress across navigation', async () => {
+  const { useLocalPlugins } = await import('./localStore');
+  const previous = useLocalPlugins.getState();
+  const text = signedRows.find((row) => row.publisher !== 'clipo')!;
+  const current = {
+    id: text.id,
+    name: text.name,
+    version: '0.9.0',
+    versions: ['0.9.0'],
+    digest: 'old',
+    enabled: false,
+  };
+  const canvas = officialViews.find((row) => row.id === 'clipo.canvas')!;
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  try {
+    pluginStores.canvas.setState({ status: 'enabled', version: '1.4.0' });
+    pluginStores.drawio.setState({ status: 'available' });
+    useLocalPlugins.setState({
+      entries: [current],
+      market: { online: true, rows: [text], views: officialViews },
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/',
+          element: (
+            <>
+              <WorkspaceRail />
+              <Outlet />
+            </>
+          ),
+          children: [
+            { index: true, element: <div>Clipboard</div> },
+            { path: 'plugins', element: <PluginsPage /> },
+          ],
+        },
+      ],
+      { initialEntries: ['/plugins?tab=updates'] }
+    );
+    await act(async () => root.render(<RouterProvider router={router} />));
+    const link = () => document.querySelector('a[href="/plugins"]')!;
+    expect(link().textContent).toBe('2');
+    expect(document.querySelectorAll('article')).toHaveLength(2);
+    expect(document.querySelector('[data-market-editor="drawio"]')).toBeNull();
+    expect(document.querySelector('[data-market-editor="canvas"]')?.textContent).toContain(
+      'plugins.viewDisableFirst'
+    );
+    expect(invoke).not.toHaveBeenCalled();
+
+    let finish!: (result: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce((_, args) => {
+      (args as { progress: { onmessage: (n: number) => void } }).progress.onmessage(47);
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    await click('plugins.update');
+    expect(document.body.textContent).toContain('47%');
+    await act(async () => router.navigate('/'));
+    expect(document.body.textContent).toContain('Clipboard');
+    await act(async () => router.navigate(-1));
+    expect(document.body.textContent).toContain('47%');
+    await act(async () =>
+      finish([
+        {
+          ...current,
+          version: text.version,
+          digest: text.contentSha256,
+          versions: ['0.9.0', text.version],
+        },
+      ])
+    );
+    expect(link().textContent).toBe('1');
+    expect(router.state.location.search).toBe('?tab=updates');
+    expect(document.querySelector('details')?.textContent).toContain('plugins.switchVersion');
+    await act(async () =>
+      pluginStores.canvas.setState({ status: 'disabled', version: canvas.version })
+    );
+    expect(link().textContent).toBe('');
+    expect(document.body.textContent).toContain('plugins.noUpdates');
+    expect(invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => useLocalPlugins.setState(previous));
+    vi.restoreAllMocks();
+  }
+});
+
+it('leaves the selected tab alone when a market download finishes in the background', async () => {
+  const { useLocalPlugins } = await import('./localStore');
+  const previous = useLocalPlugins.getState();
+  const text = signedRows.find((row) => row.publisher !== 'clipo')!;
+  try {
+    useLocalPlugins.setState({
+      entries: [],
+      market: { online: true, rows: [text], views: [] },
+    });
+    let finish!: (result: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/plugins?tab=market']}>
+          <PluginsPage />
+        </MemoryRouter>
+      )
+    );
+    await click('plugins.install');
+    await click('plugins.updates');
+    expect(document.querySelector('progress')).not.toBeNull();
+    await act(async () =>
+      finish([{ ...text, digest: text.contentSha256, versions: [text.version], enabled: false }])
+    );
+    expect(document.querySelector('progress')).toBeNull();
+    expect(document.body.textContent).toContain('plugins.noUpdates');
+    await click('plugins.installed');
+    expect(document.body.textContent).toContain(text.name);
+  } finally {
+    await act(async () => useLocalPlugins.setState(previous));
+  }
+});
+
+it('opens plugin metadata without enabling it or trusting a same-ID local file', async () => {
+  const { useLocalPlugins } = await import('./localStore');
+  const previous = useLocalPlugins.getState();
+  const text = signedRows.find((row) => row.publisher !== 'clipo')!;
+  try {
+    useLocalPlugins.setState({
+      market: { online: true, rows: [text], views: [] },
+      entries: [
+        {
+          id: text.id,
+          name: text.name,
+          version: text.version,
+          digest: 'other',
+          enabled: false,
+          versions: [text.version],
+        },
+      ],
+    });
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <PluginsPage />
+        </MemoryRouter>
+      )
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('article button[aria-label^="plugins.details"]')!
+        .click()
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('plugins.unknownPublisher');
+    expect(dialog.textContent).toContain(text.version);
+    expect(dialog.textContent).toContain('selectedText');
+    expect(dialog.textContent).toContain(text.id);
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => useLocalPlugins.setState(previous));
   }
 });

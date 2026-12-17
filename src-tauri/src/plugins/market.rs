@@ -151,6 +151,7 @@ pub async fn download_text_plugin(
     webview: tauri::Webview,
     id: String,
     version: String,
+    progress: tauri::ipc::Channel<u8>,
 ) -> Result<Vec<local::Entry>> {
     if webview.label() != "main" {
         return Err("denied");
@@ -167,7 +168,10 @@ pub async fn download_text_plugin(
     if row.editor().is_some() {
         return Err("denied");
     }
-    let bytes = package_bytes(&row, |_| {}).await?;
+    let bytes = package_bytes(&row, |value| {
+        let _ = progress.send(value);
+    })
+    .await?;
     tauri::async_runtime::spawn_blocking(move || {
         let archive::Package::Text(source) = row.unpack(&bytes)? else {
             return Err("invalid");

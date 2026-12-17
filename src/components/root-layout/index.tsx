@@ -13,10 +13,9 @@ import { boardSession, type EditorPlugin } from '@/features/workspace/boardSessi
 import { workspace } from '@/features/workspace/registry';
 import { WorkspaceRail } from '@/components/WorkspaceRail';
 import { PermissionDialog } from '@/components/PermissionDialog';
-import { UpdateDialog } from '@/components/UpdateDialog';
+import { UpdateControl } from '@/components/UpdateDialog';
 import { SettingsDialog } from '@/features/clipboard/components/SettingsDialog';
 import { useSettings } from '@/hooks/useSettings';
-import { useUpdater } from '@/hooks/useUpdater';
 import { mainWindowFrame } from '@/lib/mainWindowFrame';
 import { WindowChrome } from './WindowChrome';
 import type { WorkspaceOutletContext } from './workspaceContext';
@@ -65,6 +64,7 @@ export function RootLayout() {
   const { pathname } = useLocation();
   const extension = useMatch('/extensions/:instanceId?');
   const isExtension = Boolean(extension);
+  const isPlugins = Boolean(useMatch('/plugins'));
   const activeExtension = useStore(workspace.store, (state) =>
     state.entries.find((entry) => entry.id === extension?.params.instanceId)
   );
@@ -94,7 +94,7 @@ export function RootLayout() {
   useEditorPlugin('drawio');
 
   const settings = useSettings();
-  const updater = useUpdater();
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const { loadConfig, setupConfigListeners } = settings;
 
   const resizeSidebar = useCallback((delta: number) => {
@@ -159,12 +159,18 @@ export function RootLayout() {
     <div
       className="clipo-workspace relative flex h-screen overflow-hidden bg-background"
       data-module={
-        isExtension ? 'extensions' : isChat ? 'chat' : isKnowledge ? 'knowledge' : 'clipboard'
+        isPlugins
+          ? 'plugins'
+          : isExtension
+            ? 'extensions'
+            : isChat
+              ? 'chat'
+              : isKnowledge
+                ? 'knowledge'
+                : 'clipboard'
       }
       data-sidebar={sidebarCollapsed || !hasSidebar ? 'collapsed' : 'expanded'}
-      data-board-blocked={
-        settings.showSettings || updater.showUpdateDialog || Boolean(screenshotError)
-      }
+      data-board-blocked={settings.showSettings || updateDialogOpen || Boolean(screenshotError)}
       data-window-frame={mainWindowFrame()}
       onDrop={(event) => {
         // A file dropped outside a drop target must not navigate the WebView away from Clipo.
@@ -179,20 +185,24 @@ export function RootLayout() {
         workspaceLabel={
           activeExtension?.activity?.title ??
           t(
-            isExtension
-              ? 'workspace.title'
-              : isChat
-                ? 'chat.workspace'
-                : isKnowledge
-                  ? isKnowledgeTrash
-                    ? 'knowledge.trash'
-                    : 'knowledge.tabKnowledge'
-                  : 'knowledge.tabClipboard'
+            isPlugins
+              ? 'plugins.title'
+              : isExtension
+                ? 'workspace.title'
+                : isChat
+                  ? 'chat.workspace'
+                  : isKnowledge
+                    ? isKnowledgeTrash
+                      ? 'knowledge.trash'
+                      : 'knowledge.tabKnowledge'
+                    : 'knowledge.tabClipboard'
           )
         }
       />
 
-      <WorkspaceRail onOpenSettings={settings.openSettings} />
+      <WorkspaceRail onOpenSettings={settings.openSettings}>
+        <UpdateControl onDialogChange={setUpdateDialogOpen} />
+      </WorkspaceRail>
       <main className="min-w-0 flex-1 overflow-hidden">
         <Outlet
           context={
@@ -200,26 +210,10 @@ export function RootLayout() {
               settings,
               sidebarCollapsed,
               resizeSidebar,
-              updater,
             } satisfies WorkspaceOutletContext
           }
         />
       </main>
-
-      <UpdateDialog
-        open={updater.showUpdateDialog}
-        updateInfo={updater.updateInfo}
-        downloadProgress={updater.downloadProgress}
-        downloadedBytes={updater.downloadedBytes}
-        totalBytes={updater.totalBytes}
-        isDownloading={updater.isDownloading}
-        isInstalling={updater.isInstalling}
-        updateError={updater.updateError}
-        isReadyToRestart={updater.isReadyToRestart}
-        onClose={updater.closeDialog}
-        onDownload={updater.downloadAndInstall}
-        onRestart={updater.restartApp}
-      />
 
       {screenshotError && (
         <div className="fixed bottom-5 left-1/2 z-[100] flex max-w-[min(680px,calc(100vw-32px))] -translate-x-1/2 items-start gap-3 rounded-lg bg-red-600 px-4 py-3 text-sm text-white shadow-2xl">

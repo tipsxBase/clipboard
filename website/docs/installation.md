@@ -81,6 +81,14 @@ This means the WebView2 Runtime is not installed on your system. Edge browser an
 
 On macOS and Windows, Clipo can check for new releases that include an update for your platform and prompt you to install it.
 
-To check manually, open Clipo's menu bar or system tray menu and click the version number. If an update is available, choose **Download Now** and then **Restart Now** when prompted. You can also reopen the update dialog from the update badge in the clipboard history footer.
+The **Check for updates** button is at the bottom left, below **Settings**. You can also click the version number in the menu bar or system tray. A manual check tells you when Clipo is up to date. Automatic checks stay quiet when no update is available.
+
+1. When an update is available, the button changes to **Download update**. Select it, check the version, and confirm the download. Canceling leaves the update available.
+2. Keep using Clipo while the download runs. Hover over the progress ring to see the downloaded size. If the server provides a total, you also see the total and percentage.
+3. After verification, choose **Install and restart** or **Later**. Closing the prompt leaves **Install update** below **Settings**. The verified package stays in memory until you quit Clipo.
+
+A retry icon indicates a failed step. A failed check can be repeated. A failed download or verification requires confirmation before downloading again. A failed installation can reuse the verified package.
+
+Clipo 0.8.0 and earlier use the previous dialog. It may show `0.0 MB` while data is still arriving. The new workflow takes effect after you install a version containing it and restart Clipo.
 
 If the update dialog does not open in Clipo 0.6.1 through 0.6.3, download the installer for your platform from [GitHub Releases](https://github.com/tipsxBase/clipboard/releases), quit Clipo, and install it over the existing app.

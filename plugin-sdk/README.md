@@ -2,7 +2,7 @@
 
 ## Text plugins
 
-Use Node.js 24. Copy `archive.mjs`, `text.ts`, `example.ts`, `example.check.mjs` and `build.mjs` for local development, edit `example.ts` and `example.check.mjs`, run `node --test example.check.mjs` and then `node build.mjs`. Import the resulting `<id>.clpx` from Settings → Plugins → Plugin catalog → Import plugin package on macOS. Keep the JS output for source review and legacy clients. Only run the builder on your own trusted sources. The function is serialized alone. Do not capture module variables or import dependencies.
+Use Node.js 24. Copy `archive.mjs`, `text.ts`, `example.ts`, `example.check.mjs` and `build.mjs` for local development, edit `example.ts` and `example.check.mjs`, run `node --test example.check.mjs` and then `node build.mjs`. Import the resulting `<id>.clpx` from Plugins → Import plugin package on macOS. Keep the JS output for source review and legacy clients. Only run the builder on your own trusted sources. The function is serialized alone. Do not capture module variables or import dependencies.
 
 See the [developer guide](../website/docs/plugins.mdx) and [中文指南](../website/i18n/zh-CN/docusaurus-plugin-content-docs/current/plugins.mdx). The repository copy includes two additional registry scripts for maintainers.
 
@@ -23,7 +23,7 @@ The SDK writes a fixed timestamp and stable asset order. The host checks CRCs an
 
 ## Standalone workspace views
 
-Node.js 24 builds third-party tools without installing dependencies. Use only trusted sources when running build scripts. On macOS, import the resulting file from **Settings → Plugins → Plugin catalog → Import plugin package**. Check the identity and permission under **Installed**, then enable it. Workspace views are currently local only. The online text submission flow cannot publish them.
+Node.js 24 builds third-party tools without installing dependencies. Use only trusted sources when running build scripts. On macOS, import the resulting file from **Plugins → Import plugin package**. Check the identity and permission under **Installed**, then enable it. Workspace views are currently local only. The online text submission flow cannot publish them.
 
 ```sh
 node --test workspace.check.mjs
@@ -44,7 +44,7 @@ Choose exactly one combination and keep permissions in the order shown.
 | `standalone` | `["workspace.view"]` | In memory until closed, disabled or replaced |
 | `collection` | `["workspace.view", "storage.private"]` | Encrypted local records managed by Clipo |
 
-Omit `contributes.activity` to group the tool under Extensions, or provide a title up to 64 UTF-8 bytes and one of `panels-top-left`, `pencil-ruler`, `calendar` or `network`. A view has no clipboard, note, file, network or native UI capability. The host never evaluates third-party JavaScript in its own document.
+Omit `contributes.activity` to open the tool from **Plugins → Installed**, or provide a title up to 64 UTF-8 bytes and one of `panels-top-left`, `pencil-ruler`, `calendar` or `network`. A view has no clipboard, note, file, network or native UI capability. The host never evaluates third-party JavaScript in its own document.
 
 The synchronous handler receives `{ state, action, values }`. On load, `action` is null and `values` is empty. State starts at null for a new record or temporary session. Existing records load their saved JSON. Each button or checkbox submits its key as `action` along with current input strings and the prior state. Return `{ state, blocks }`. Each call starts a new sandbox. Do not capture external variables, import runtime modules or return promises. Return input values in fields to preserve drafts across actions. The first button submits on Return.
 

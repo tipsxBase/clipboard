@@ -45,7 +45,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ShortcutRecorder } from '@/components/ShortcutRecorder';
 import { RuleEditor } from '@/components/RuleEditor';
 import { useRules } from '@/hooks/useRules';
-import { PluginSettings } from '@/features/plugins/PluginSettings';
 import { SyncSettings } from '@/features/sync/SyncSettings';
 import { AboutClipoDialog } from './AboutClipoDialog';
 import {
@@ -690,8 +689,6 @@ export function SettingsDialog({
                   />
                 </div>
               </div>
-
-              <PluginSettings />
 
               {/* Automation Rules */}
               <div className="space-y-4">
