@@ -27,13 +27,24 @@ interface EditCommand {
 const heading = (level: 1 | 2 | 3 | 4 | 5 | 6, label: string): EditCommand => ({
   id: `h${level}`,
   label,
-  alias: `h${level} heading`,
+  alias: `h${level} heading 标题${level}`,
   block: true,
   active: (editor) => editor.isActive('heading', { level }),
   apply: (chain) => chain.setHeading({ level }),
 });
 
+const toggleHeadings = [1, 2, 3, 4, 5].map(
+  (level): EditCommand => ({
+    id: `toggle${level}`,
+    label: `切换标题 ${level}`,
+    alias: `toggle${level} toggle heading collapse 可折叠标题${level} 切换标题${level}`,
+    block: true,
+    apply: (chain) => appendDetailsCommand(chain, `heading-${level}`),
+  })
+);
+
 const commands: EditCommand[] = [
+  ...toggleHeadings,
   {
     id: 'paragraph',
     label: '普通段落',
@@ -156,23 +167,47 @@ export function readSlashQuery(editor: Editor): SlashQuery | null {
     !empty ||
     !$from.parent.isTextblock ||
     $from.parent.type.spec.code ||
-    $from.parentOffset > 65 ||
+    $from.parent.type.name === 'detailsSummary' ||
     editor.isActive('code') ||
     editor.isActive('table')
   ) {
     return null;
   }
-  const before = $from.parent.textBetween(0, $from.parentOffset, '\0', '\0');
-  const match = /^\s*\/([\p{L}\p{M}\p{N}-]*)$/u.exec(before);
+  const before = $from.parent.textBetween(
+    Math.max(0, $from.parentOffset - 66),
+    $from.parentOffset,
+    '\0',
+    '\0'
+  );
+  const match = /(?:^|\s)\/([\p{L}\p{M}\p{N}-]{0,64})$/u.exec(before);
   return match
     ? { from: from - match[1].length - 1, to: from, query: match[1].toLowerCase() }
     : null;
 }
 
-export function slashMatches(query: SlashQuery) {
-  return commands.filter((command) =>
-    `${command.label} ${command.alias}`.toLowerCase().includes(query.query)
-  );
+const slashCatalog = [
+  { group: '标题', ids: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] },
+  { group: '可折叠标题', ids: toggleHeadings.map(({ id }) => id) },
+  { group: '基本块', ids: ['paragraph', 'details', 'quote', 'divider'] },
+  { group: '列表', ids: ['bullet', 'ordered', 'task'] },
+  { group: '插入内容', ids: ['table', 'code', 'mermaid', 'link', 'image'] },
+  { group: '文字格式', ids: ['bold', 'italic', 'strike', 'inlineCode'] },
+].flatMap(({ group, ids }) =>
+  ids.map((id) => {
+    const command = richCommands.get(id)!;
+    const label = group === '标题' ? `标题 ${id.slice(1)}` : command.label;
+    return {
+      ...command,
+      group,
+      label,
+      search: `${command.label} ${command.alias} ${group}`.toLowerCase(),
+    };
+  })
+);
+
+export function slashMatches({ query }: Pick<SlashQuery, 'query'>) {
+  const term = query.toLowerCase().replace(/\s+/g, '');
+  return slashCatalog.filter(({ search }) => search.includes(term));
 }
 
 export function canRunRichCommand(editor: Editor, id: string, query?: SlashQuery): boolean {

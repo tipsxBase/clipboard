@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { JSONContent } from '@tiptap/core';
-import { CodeXml, SquarePen } from 'lucide-react';
+import { MarkdownOutline } from '../source-editor/orca/MarkdownOutline';
+import { MilkDocument } from '../source-editor/milko/MilkDocument';
+import type { MilkSession } from '../source-editor/milko/frame';
+import type { Preferences } from '../source-editor/milko/preferences';
+import { Code, Pencil, PenTool, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import type { KnowledgeItem } from '@/types';
 import { createOrcaCodec } from '../source-editor/orca/createOrcaExtensions';
@@ -26,21 +31,33 @@ interface Props {
   initialMarkdown: string;
   editable: boolean;
   onDirtyChange: (dirty: boolean) => void;
+  onSaveShortcut?: () => void;
   onNavigateToItem?: (item: KnowledgeItem) => void;
   ref: Ref<KnowledgeMarkdownEditorHandle>;
 }
 
-type PaneContent = { mode: 'rich'; document: JSONContent } | { mode: 'source'; markdown: string };
+type PaneContent =
+  | { mode: 'rich'; document: JSONContent }
+  | { mode: 'source' | 'milk'; markdown: string };
 type Pane = PaneContent & { revision: number };
 
 export function KnowledgeMarkdownEditor({
   initialMarkdown,
   editable,
-  onDirtyChange,
+  onDirtyChange: reportDirty,
+  onSaveShortcut,
   onNavigateToItem,
   ref,
 }: Props) {
   const { t } = useTranslation();
+  const host = useRef<HTMLDivElement>(null);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const [outline, setOutline] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const milk = useRef<MilkSession | null>(null);
+  const preferences = useRef<Preferences | undefined>(undefined);
+  const recovery = useRef<BlockedKnowledgeSave | null>(null);
+  const [dirty, onDirtyChange] = useState(false);
   const [codec] = useState(createOrcaCodec);
   const [initial] = useState(() => enterRichMode(initialMarkdown, codec));
   const session = useRef<RichSession | null>(initial.mode === 'rich' ? initial : null);
@@ -56,6 +73,9 @@ export function KnowledgeMarkdownEditor({
   );
   const [notice, setNotice] = useState(initial.mode === 'source' ? initial.reason : undefined);
   const [blocked, setBlocked] = useState<BlockedKnowledgeSave | null>(null);
+  useEffect(() => {
+    reportDirty(dirty || drawing || !!blocked);
+  }, [dirty, drawing, blocked, reportDirty]);
   const [candidate, setCandidate] = useState<string | null>(null);
 
   const registerRich = useCallback((getter: RichSnapshotReader | null) => {
@@ -72,14 +92,18 @@ export function KnowledgeMarkdownEditor({
         current.original === loadedRichSource.current ? current.canonical : undefined;
       return readKnowledgeMarkdown(codec, current, richGetter.current?.(baseline) ?? null);
     }
+    if (pane.mode === 'milk') {
+      const markdown = milk.current?.read();
+      return markdown != null ? { markdown } : { unavailable: true };
+    }
     const markdown = sourceGetter.current?.();
     return markdown != null ? { markdown } : { unavailable: true };
-  }, [codec]);
+  }, [codec, pane.mode]);
 
   const refreshDirty = useCallback(() => {
     const result = readDraft();
     if ('markdown' in result) {
-      setBlocked(null);
+      setBlocked(recovery.current);
       onDirtyChange(result.markdown !== saved.current);
     } else if ('blocked' in result) {
       setBlocked(result.blocked);
@@ -88,7 +112,7 @@ export function KnowledgeMarkdownEditor({
   }, [onDirtyChange, readDraft]);
 
   const onRichChange = useCallback(() => {
-    setBlocked(null);
+    setBlocked(recovery.current);
     onDirtyChange(true);
   }, [onDirtyChange]);
   const onSourceEdit = useCallback(
@@ -101,7 +125,7 @@ export function KnowledgeMarkdownEditor({
   const readChecked = () => {
     const result = readDraft();
     if ('markdown' in result) {
-      setBlocked(null);
+      setBlocked(recovery.current);
       onDirtyChange(result.markdown !== saved.current);
       return result.markdown;
     }
@@ -116,7 +140,10 @@ export function KnowledgeMarkdownEditor({
         setNotice(t('knowledge.editorResolveCandidate'));
         return null;
       }
-      return readChecked();
+      // A failed MilkO merge retains the last verified body for mode changes.
+      // Saving still requires an explicit choice, including a failure during flush.
+      const markdown = readChecked();
+      return recovery.current ? null : markdown;
     },
     confirmSaved(markdown) {
       saved.current = markdown;
@@ -132,12 +159,12 @@ export function KnowledgeMarkdownEditor({
 
   const open = (next: PaneContent) => {
     setNotice(undefined);
-    setBlocked(null);
+    setBlocked(recovery.current);
     setPane((old) => ({ ...next, revision: old.revision + 1 }));
   };
 
   const switchMode = (mode: Pane['mode']) => {
-    if (pane.mode === mode || candidate !== null) return;
+    if (pane.mode === mode || candidate !== null || drawing) return;
     const markdown = readChecked();
     if (markdown === null) return;
     if (mode === 'rich') {
@@ -151,14 +178,18 @@ export function KnowledgeMarkdownEditor({
       open({ mode: 'rich', document: result.document });
     } else {
       session.current = null;
-      open({ mode: 'source', markdown });
+      open({ mode, markdown });
     }
   };
 
   const inspectCandidate = () => {
     const result = readDraft();
     if ('blocked' in result) setCandidate(result.blocked.candidate);
-    else refreshDirty();
+    else if ('markdown' in result && recovery.current) {
+      // Inspecting the recovery draft mounts a separate Monaco model.
+      if (pane.mode === 'source') setPane({ ...pane, markdown: result.markdown });
+      setCandidate(recovery.current.candidate);
+    } else refreshDirty();
   };
 
   const adoptCandidate = () => {
@@ -166,6 +197,7 @@ export function KnowledgeMarkdownEditor({
     if (markdown == null) return;
     session.current = null;
     setCandidate(null);
+    if (blocked === recovery.current) recovery.current = null;
     open({ mode: 'source', markdown });
     onDirtyChange(markdown !== saved.current);
   };
@@ -205,96 +237,182 @@ export function KnowledgeMarkdownEditor({
   const richModeLabel = t('knowledge.modeRich');
   const sourceModeLabel = t('knowledge.modeRaw');
   const modeControls = (
-    <div className="knowledge-markdown-mode" role="group" aria-label={t('knowledge.editorMode')}>
-      <Button
-        type="button"
-        size="icon-sm"
-        variant={richVisible ? 'secondary' : 'ghost'}
-        aria-label={richModeLabel}
-        title={richModeLabel}
-        aria-pressed={richVisible}
-        disabled={candidate !== null}
-        onClick={() => switchMode('rich')}
-      >
-        <SquarePen aria-hidden="true" />
-      </Button>
-      <Button
-        type="button"
-        size="icon-sm"
-        variant={richVisible ? 'ghost' : 'secondary'}
-        aria-label={sourceModeLabel}
-        title={sourceModeLabel}
-        aria-pressed={!richVisible}
-        disabled={candidate !== null}
-        onClick={() => switchMode('source')}
-      >
-        <CodeXml aria-hidden="true" />
-      </Button>
-    </div>
+    <>
+      {richVisible && (
+        <Button
+          type="button"
+          ref={outlineButton}
+          variant={outline ? 'secondary' : 'ghost'}
+          size="icon-sm"
+          title={t('knowledge.outline')}
+          aria-label={t('knowledge.outline')}
+          aria-expanded={outline}
+          onClick={() => setOutline((value) => !value)}
+        >
+          <ListTree aria-hidden="true" />
+        </Button>
+      )}
+      <TooltipProvider delayDuration={250}>
+        <div
+          className="knowledge-markdown-mode"
+          role="group"
+          aria-label={t('knowledge.editorMode')}
+        >
+          {(
+            [
+              ['milk', 'MilkO Markdown', PenTool],
+              ['source', sourceModeLabel, Code],
+              ['rich', richModeLabel, Pencil],
+            ] as const
+          ).map(([mode, label, Icon]) => {
+            const pressed = candidate !== null ? mode === 'source' : mode === pane.mode;
+            return (
+              <Tooltip key={mode}>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant={pressed ? 'secondary' : 'ghost'}
+                    aria-label={label}
+                    title={drawing && mode !== 'rich' ? '请先完成或取消当前绘图' : label}
+                    aria-pressed={pressed}
+                    disabled={candidate !== null || (drawing && mode !== 'rich')}
+                    onClick={() => switchMode(mode)}
+                  >
+                    <Icon aria-hidden="true" className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={4}>
+                  {label}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </TooltipProvider>
+    </>
   );
   return (
     <section className="knowledge-markdown-editor" aria-label={t('knowledge.editorBody')}>
-      {!richVisible && modeControls}
-      {notice && (
-        <p className="orca-editor-notice" role="status">
-          {notice}
-        </p>
-      )}
-      {blocked && candidate === null && (
-        <div className="orca-editor-notice">
-          <p role="status">
-            {blocked.reason} {t('knowledge.editorOriginalKept')}
+      <div ref={host} className="knowledge-markdown-main">
+        {!richVisible && <div className="orca-document-tools">{modeControls}</div>}
+        {notice && (
+          <p className="orca-editor-notice" role="status">
+            {notice}
           </p>
-          <Button size="sm" variant="outline" onClick={inspectCandidate}>
-            {t('knowledge.editorInspectCandidate')}
-          </Button>
-        </div>
-      )}
-      {candidate !== null && (
-        <div className="orca-editor-notice">
-          <p>{t('knowledge.editorCandidateUnsaved')}</p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setCandidate(null);
-              setNotice(undefined);
-            }}
-          >
-            {t('knowledge.editorBackToRich')}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={adoptCandidate}>
-            {t('knowledge.editorAdoptCandidate')}
-          </Button>
-        </div>
-      )}
-      {pane.mode === 'rich' && (
-        <div className="knowledge-markdown-rich-pane" hidden={candidate !== null}>
-          <OrcaRichDocument
-            key={pane.revision}
-            initialDocument={pane.document}
-            codec={codec}
-            editable={editable}
-            modeControls={richVisible ? modeControls : undefined}
-            onChange={onRichChange}
-            onPasteNotice={setNotice}
-            onOpenWikiLink={openWikiLink}
-            registerFlush={registerRich}
-          />
-        </div>
-      )}
-      {sourceMarkdown !== null && (
-        <div className="knowledge-markdown-scroll">
-          <OrcaSourceDocument
-            key={candidate !== null ? 'candidate' : pane.revision}
-            initialMarkdown={sourceMarkdown}
-            editable={editable}
-            onEdit={onSourceEdit}
-            onPasteNotice={setNotice}
-            registerFlush={registerSource}
-          />
-        </div>
-      )}
+        )}
+        {blocked && candidate === null && (
+          <div className="orca-editor-notice">
+            <p role="status">
+              {blocked === recovery.current &&
+              blocked.reason.startsWith('The rich-text change would rewrite Markdown outside')
+                ? t('knowledge.editorMilkRecovery')
+                : blocked.reason}{' '}
+              {t('knowledge.editorOriginalKept')}
+            </p>
+            <Button size="sm" variant="outline" onClick={inspectCandidate}>
+              {t('knowledge.editorInspectCandidate')}
+            </Button>
+            {blocked === recovery.current && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  recovery.current = null;
+                  setBlocked(null);
+                  refreshDirty();
+                }}
+              >
+                保留当前正文并放弃候选
+              </Button>
+            )}
+          </div>
+        )}
+        {candidate !== null && (
+          <div className="orca-editor-notice">
+            <p>{t('knowledge.editorCandidateUnsaved')}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setCandidate(null);
+                setNotice(undefined);
+              }}
+            >
+              {pane.mode === 'milk'
+                ? '返回 MilkO'
+                : pane.mode === 'source'
+                  ? sourceModeLabel
+                  : t('knowledge.editorBackToRich')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={adoptCandidate}>
+              {t('knowledge.editorAdoptCandidate')}
+            </Button>
+          </div>
+        )}
+        {pane.mode === 'rich' && (
+          <div className="knowledge-markdown-rich-pane" hidden={candidate !== null}>
+            <OrcaRichDocument
+              key={pane.revision}
+              initialDocument={pane.document}
+              codec={codec}
+              editable={editable}
+              modeControls={richVisible ? modeControls : undefined}
+              onChange={onRichChange}
+              onDrawingChange={setDrawing}
+              onPasteNotice={setNotice}
+              onOpenWikiLink={openWikiLink}
+              registerFlush={registerRich}
+            />
+          </div>
+        )}
+        {pane.mode === 'milk' && (
+          <div className="milk-pane" hidden={candidate !== null}>
+            <MilkDocument
+              key={pane.revision}
+              markdown={pane.markdown}
+              editable={editable}
+              preferences={preferences}
+              save={onSaveShortcut}
+              register={(value) => {
+                milk.current = value;
+                if (value) setNotice(undefined);
+              }}
+              pending={() => onDirtyChange(true)}
+              change={(markdown) => onDirtyChange(!!recovery.current || markdown !== saved.current)}
+              recover={(value, reason) => {
+                recovery.current = { status: 'blocked', candidate: value, reason };
+                setBlocked(recovery.current);
+                onDirtyChange(true);
+              }}
+              failed={(markdown) => {
+                open({ mode: 'source', markdown });
+                setNotice('MilkO 加载失败，已保留原文并切换到源码。');
+              }}
+            />
+          </div>
+        )}
+        {sourceMarkdown !== null && (
+          <div className="knowledge-markdown-scroll">
+            <OrcaSourceDocument
+              key={candidate !== null ? 'candidate' : pane.revision}
+              initialMarkdown={sourceMarkdown}
+              editable={editable}
+              onEdit={onSourceEdit}
+              onPasteNotice={setNotice}
+              registerFlush={registerSource}
+            />
+          </div>
+        )}
+      </div>
+      <MarkdownOutline
+        host={host}
+        visible={richVisible && outline}
+        close={() => {
+          setOutline(false);
+          outlineButton.current?.focus();
+        }}
+      />
     </section>
   );
 }

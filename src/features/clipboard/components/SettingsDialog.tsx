@@ -46,6 +46,7 @@ import { ShortcutRecorder } from '@/components/ShortcutRecorder';
 import { RuleEditor } from '@/components/RuleEditor';
 import { useRules } from '@/hooks/useRules';
 import { PluginSettings } from '@/features/plugins/PluginSettings';
+import { SyncSettings } from '@/features/sync/SyncSettings';
 import { AboutClipoDialog } from './AboutClipoDialog';
 import {
   MAX_KNOWLEDGE_TRASH_RETENTION_DAYS,
@@ -402,6 +403,7 @@ export function SettingsDialog({
             </DialogHeader>
 
             <div className="space-y-6 py-4">
+              {open && <SyncSettings />}
               {/* Shortcuts */}
               <div className="space-y-4">
                 <div className="flex items-center gap-2 text-sm font-medium">

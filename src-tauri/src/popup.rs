@@ -261,7 +261,7 @@ fn toggle_popup_window(window: &WebviewWindow) {
     log::debug!(
         target: "clipo_window",
         "popup shortcut: popup_visible={is_visible}, main_visible={}",
-        window.get_webview_window("main")
+        window.get_window("main")
             .is_some_and(|main| main.is_visible().unwrap_or(false))
     );
     if is_visible {

@@ -1,3 +1,7 @@
+#[cfg(target_os = "macos")]
+#[path = "isolation.rs"]
+mod isolation;
+
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -82,6 +86,8 @@ fn evaluate(request: Request) -> Result<String, &'static str> {
 
 // One message per process. The pipe pair identifies the invocation.
 pub fn worker() -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    isolation::enter()?;
     let request = receive(io::stdin().lock())?;
     send(
         io::stdout().lock(),
@@ -146,36 +152,31 @@ pub(crate) fn supervise(
         receive(output)
     });
     let status = loop {
-        if cancelled.load(Ordering::Acquire) || start.elapsed() >= Duration::from_secs(3) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(if cancelled.load(Ordering::Acquire) {
-                "cancelled"
-            } else {
-                "timeout"
-            }
-            .into());
+        if cancelled.load(Ordering::Acquire) {
+            break Err("cancelled");
         }
         match child.try_wait() {
-            Ok(Some(exit)) => break exit,
+            Ok(Some(exit)) => break Ok(exit),
+            Ok(None) if start.elapsed() >= Duration::from_secs(3) => break Err("timeout"),
             Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("process_failed".into());
-            }
+            Err(_) => break Err("process_failed"),
         }
     };
-    if !status.success() {
-        return Err("process_failed".into());
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
-    let reply = exchange
-        .join()
-        .map_err(|_| "protocol")?
-        .map_err(|_| "protocol")?;
+    // A revoked view can be followed immediately by a different plugin.
+    // Release the serial worker slot only after both ends of the exchange
+    // have closed, including on cancellation, timeout and abnormal exit.
+    let reply = exchange.join();
     if cancelled.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
+    if !status?.success() {
+        return Err("process_failed".into());
+    }
+    let reply = reply.map_err(|_| "protocol")?.map_err(|_| "protocol")?;
     if reply.version != VERSION {
         return Err("protocol".into());
     }

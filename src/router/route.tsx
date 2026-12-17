@@ -11,6 +11,13 @@ const routes: RouteObject[] = [
         element: <ClipboardPage />,
       },
       {
+        path: 'extensions/:instanceId?',
+        lazy: async () => {
+          const { WorkspacePage } = await import('@/features/workspace/WorkspacePage');
+          return { Component: WorkspacePage };
+        },
+      },
+      {
         path: 'chat',
         lazy: async () => {
           const { ChatPage } = await import('@/features/chat/ChatPage');

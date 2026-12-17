@@ -108,10 +108,15 @@ it('switches modes with named icon buttons in and out of the formatting toolbar'
       expect(button?.textContent).toBe('');
       expect(button?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     }
+    const outlineButton = modeButton(i18n.t('knowledge.outline'));
+    await act(async () => mount.querySelector<HTMLButtonElement>(outlineButton)?.click());
+    expect(mount.querySelector('.markdown-outline')?.textContent).toContain('Title');
     const sourceButton = modes?.querySelector<HTMLButtonElement>(modeButton(sourceLabel));
     expect(sourceButton?.getAttribute('aria-pressed')).toBe('false');
     await act(async () => sourceButton?.click());
     expect(mount.querySelector(formatGroup)).toBeNull();
+    expect(mount.querySelector(outlineButton)).toBeNull();
+    expect(mount.querySelector('.markdown-outline')).toBeNull();
     await act(async () => {
       const runtime = await import('./monacoSourceRuntime');
       await vi.waitFor(() => {
@@ -135,6 +140,10 @@ it('switches modes with named icon buttons in and out of the formatting toolbar'
     expect(richButton?.getAttribute('aria-pressed')).toBe('false');
     await act(async () => richButton?.click());
     expect(mount.querySelector('.orca-editor h1')?.textContent).toBe('Title');
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(mount.querySelector('.markdown-outline')?.textContent).toContain('Title');
+    });
   } finally {
     await act(async () => root.unmount());
     mount.remove();
@@ -210,7 +219,7 @@ it('moves commands into More as the content lane shrinks and keeps both mode con
     await resize(30);
     expect(control('粗体')).toBeNull();
     const modeControls = toolbar.querySelector(`[aria-label="${i18n.t('knowledge.editorMode')}"]`);
-    expect(modeControls?.querySelectorAll('button')).toHaveLength(2);
+    expect(modeControls?.querySelectorAll('button')).toHaveLength(3);
     expect(modeControls?.parentElement).toBe(toolbar);
     const more = control('更多操作');
     expect(more?.disabled).toBe(false);
@@ -236,7 +245,7 @@ it('moves commands into More as the content lane shrinks and keeps both mode con
     await resize(600);
     expect(control('插入图片')).not.toBeNull();
     expect(control('粗体')).not.toBeNull();
-    expect(modeControls?.querySelectorAll('button')).toHaveLength(2);
+    expect(modeControls?.querySelectorAll('button')).toHaveLength(3);
     await resize(30);
     await act(async () => control(i18n.t('knowledge.modeRaw'))?.click());
     await act(async () => {

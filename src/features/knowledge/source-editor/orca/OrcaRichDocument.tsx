@@ -31,7 +31,7 @@ import {
 } from './upstream/slashCommands';
 import { handleOrcaTableKey, isImeOwnedKey } from './upstream/tableKeyboard';
 
-type Menu = SlashQuery & { top: number; left: number; selected: number };
+import { OrcaSlashMenu, type SlashMenuState as Menu } from './OrcaSlashMenu';
 
 function markdownClipboardParser(codec: OrcaCodec): EditorProps['clipboardTextParser'] {
   const parse: (
@@ -71,6 +71,7 @@ interface Props {
   codec: OrcaCodec;
   editable?: boolean;
   modeControls?: ReactNode;
+  onDrawingChange?: (active: boolean) => void;
   onChange?: () => void;
   onPasteNotice?: (notice?: string) => void;
   onOpenWikiLink: (target: string) => void;
@@ -83,13 +84,14 @@ export function OrcaRichDocument({
   codec,
   editable = true,
   modeControls,
+  onDrawingChange,
   onChange,
   onPasteNotice,
   onOpenWikiLink,
   registerSelection,
   registerFlush,
 }: Props) {
-  const documentRoot = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const documentHost = useRef<HTMLDivElement>(null);
   const dismissed = useRef<string>(null);
   const menuRef = useRef<Menu>(null);
@@ -113,7 +115,7 @@ export function OrcaRichDocument({
   const syncMenu = useCallback(
     (editor: Editor) => {
       const query = readSlashQuery(editor);
-      if (!query || !documentRoot.current || !editor.isFocused || editor.view.composing) {
+      if (!query || !viewportRef.current || !editor.isFocused || editor.view.composing) {
         if (!query) dismissed.current = null;
         updateMenu(null);
         return;
@@ -125,15 +127,10 @@ export function OrcaRichDocument({
         updateMenu(null);
         return;
       }
-      const viewport = documentRoot.current.getBoundingClientRect();
-      const cursor = editor.view.coordsAtPos(query.to);
-      const selected = menuRef.current?.query === query.query ? menuRef.current.selected : 0;
-      updateMenu({
-        ...query,
-        left: Math.max(8, Math.min(cursor.left - viewport.left, viewport.width - 228)),
-        top: cursor.bottom - viewport.top + 6,
-        selected,
-      });
+      const current = menuRef.current;
+      const selected =
+        current?.from === query.from && current.query === query.query ? current.selected : 0;
+      updateMenu({ ...query, filter: query.query, selected });
     },
     [updateMenu]
   );
@@ -147,6 +144,33 @@ export function OrcaRichDocument({
     if (query) dismissed.current = `${query.from}:${query.query}`;
     setMedia({ kind, target });
     return true;
+  };
+
+  const closeMenu = useCallback(() => updateMenu(null), [updateMenu]);
+
+  const handleMenuKey = (editor: Editor, key: string) => {
+    const current = menuRef.current;
+    if (!current) return false;
+    if (key === 'Escape') {
+      dismissed.current = `${current.from}:${current.query}`;
+      closeMenu();
+      return true;
+    }
+    const matches = slashMatches({ query: current.filter });
+    if (!matches.length) return false;
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      const delta = key === 'ArrowDown' ? 1 : -1;
+      updateMenu({
+        ...current,
+        selected: (current.selected + delta + matches.length) % matches.length,
+      });
+      return true;
+    }
+    if (key === 'Enter' && matches[current.selected]) {
+      if (execute(editor, matches[current.selected].id, current)) closeMenu();
+      return true;
+    }
+    return false;
   };
 
   const editor: Editor | null = useEditor({
@@ -188,27 +212,8 @@ export function OrcaRichDocument({
       },
       handleKeyDown: (_view, event) => {
         if (!editor || !editor.isEditable) return false;
-        const current = menuRef.current;
-        if (current && !event.metaKey && !event.ctrlKey && !event.altKey) {
-          const matches = slashMatches(current);
-          if (event.key === 'Escape') {
-            dismissed.current = `${current.from}:${current.query}`;
-            updateMenu(null);
-            return true;
-          }
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            const delta = event.key === 'ArrowDown' ? 1 : -1;
-            updateMenu({
-              ...current,
-              selected: (current.selected + delta + matches.length) % matches.length,
-            });
-            return true;
-          }
-          if (event.key === 'Enter' && matches[current.selected]) {
-            if (execute(editor, matches[current.selected].id, current)) updateMenu(null);
-            return true;
-          }
-        }
+        if (!event.metaKey && !event.ctrlKey && !event.altKey && handleMenuKey(editor, event.key))
+          return true;
         if (
           (event.metaKey || event.ctrlKey) &&
           !event.altKey &&
@@ -234,8 +239,10 @@ export function OrcaRichDocument({
       syncMenu(editor);
     },
     onSelectionUpdate: ({ editor }) => syncMenu(editor),
-    onBlur: () => {
-      updateMenu(null);
+    onBlur: ({ event }) => {
+      if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.orca-slash-menu'))
+        return;
+      closeMenu();
     },
   });
 
@@ -261,13 +268,6 @@ export function OrcaRichDocument({
     };
   }, [editor, codec, registerFlush, registerSelection, pastePending]);
 
-  useEffect(() => {
-    if (!menu) return;
-    documentRoot.current
-      ?.querySelector('[data-orca-menu-active]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [menu]);
-
   const toolbar = useEditorState({
     editor,
     selector: ({ editor }) => ({
@@ -290,7 +290,11 @@ export function OrcaRichDocument({
           aria-busy={editable && !toolbarReady ? true : undefined}
         >
           {editable && toolbarReady && editor && (
-            <OrcaToolbar editor={editor} onCommand={(id) => execute(editor, id)} />
+            <OrcaToolbar
+              editor={editor}
+              onDrawingChange={onDrawingChange}
+              onCommand={(id) => execute(editor, id)}
+            />
           )}
           {modeControls}
         </div>
@@ -322,32 +326,25 @@ export function OrcaRichDocument({
           <span className="orca-editor-hint">Tab 横移 · Enter 下移</span>
         </div>
       )}
-      <div className="knowledge-markdown-scroll">
-        <div ref={documentRoot} className="orca-rich-document">
-          <div ref={documentHost} />
-          {menu && editor && (
-            <div
-              className="orca-slash-menu"
-              style={{ top: menu.top, left: menu.left }}
-              role="group"
-              aria-label="插入内容"
-            >
-              {slashMatches(menu).map((command, index) => (
-                <button
-                  type="button"
-                  key={command.id}
-                  data-orca-menu-active={index === menu.selected || undefined}
-                  onMouseDown={preserveFocus}
-                  onClick={() => {
-                    if (execute(editor, command.id, menu)) updateMenu(null);
-                  }}
-                >
-                  {command.label}
-                </button>
-              ))}
-            </div>
-          )}
+      <div className="orca-document-viewport">
+        <div className="knowledge-markdown-scroll" ref={viewportRef}>
+          <div className="orca-rich-document">
+            <div ref={documentHost} />
+          </div>
         </div>
+        {menu && editor && (
+          <OrcaSlashMenu
+            editor={editor}
+            viewport={viewportRef}
+            menu={menu}
+            onClose={closeMenu}
+            onFilter={(filter) => updateMenu({ ...menu, filter, selected: 0 })}
+            onKey={(key) => handleMenuKey(editor, key)}
+            onChoose={(id) => {
+              if (execute(editor, id, menu)) closeMenu();
+            }}
+          />
+        )}
       </div>
       {media && editor && (
         <OrcaMediaDialog

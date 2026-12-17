@@ -1,7 +1,7 @@
 import { getMarkRange, type Editor } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { Fragment, Slice, type Node } from '@tiptap/pm/model';
-import { Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { NodeSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { isInTable } from '@tiptap/pm/tables';
 import type { EditorImage } from './editorImageFiles';
 import type { MediaKind, SlashQuery } from './upstream/slashCommands';
@@ -165,4 +165,58 @@ export function editorImageMarkdown({ src, alt }: EditorImage): string | null {
   const url = urlForMarkdown(src, 'image');
   const label = alt.replace(/[[\]\\]/g, '\\$&');
   return url ? `![${label}](${url})` : null;
+}
+
+// Only an empty top-level paragraph or a single unmarked, local image is a drawing target.
+export function drawingTarget(editor: Editor, at?: number): MediaTarget | null {
+  if (editor.isDestroyed || !editor.isEditable || editor.view.composing) return null;
+  const { doc, selection } = editor.state;
+  if (at === undefined && !selection.empty && !(selection instanceof NodeSelection)) return null;
+  const pos = doc.resolve(at ?? selection.from);
+  if (pos.depth !== 1 || pos.parent.type.name !== 'paragraph') return null;
+  const image = pos.parent.firstChild;
+  if (image) {
+    if (pos.parent.childCount !== 1 || image.type.name !== 'image' || image.marks.length)
+      return null;
+    if (
+      !/^(?:asset:\/\/localhost\/|https?:\/\/asset\.localhost\/|data:image\/png;base64,)/.test(
+        image.attrs.src
+      )
+    )
+      return null;
+  } else if (at !== undefined) return null;
+  return {
+    doc,
+    from: pos.start(),
+    to: pos.end(),
+    href: image?.attrs.src ?? '',
+    replacingQuery: false,
+  };
+}
+
+export function applyDrawing(
+  editor: Editor,
+  target: MediaTarget,
+  src: string,
+  alt: string
+): boolean {
+  if (!mediaTargetIsCurrent(editor, target)) return false;
+  if (!target.href) {
+    const pos = target.doc.resolve(target.from);
+    if (!pos.parent.content.size) return insertImage(editor, target, src, alt);
+    // Prose entered while drawing belongs in its own paragraph after the image.
+    const url = urlForMarkdown(src, 'image');
+    if (!url || pos.depth !== 1 || pos.parent.type.name !== 'paragraph') return false;
+    const image = editor.schema.nodes.image.create({ src: url, alt });
+    const paragraph = editor.schema.nodes.paragraph.create(null, image);
+    return dispatchRepresentable(editor, editor.state.tr.insert(pos.before(), paragraph));
+  }
+  const old = target.doc.nodeAt(target.from);
+  if (old?.type.name !== 'image' || old.attrs.src !== target.href) return false;
+  const next = urlForMarkdown(src, 'image');
+  if (!next) return false;
+  return dispatchRepresentable(
+    editor,
+    editor.state.tr.setNodeMarkup(target.from, undefined, { ...old.attrs, src: next })
+  );
 }

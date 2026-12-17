@@ -13,7 +13,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{State, WebviewWindow};
+use tauri::{State, Window};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -98,7 +98,7 @@ impl WorkspaceHost {
 
 #[tauri::command]
 pub async fn workspace_preview(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, AppState>,
     host: State<'_, WorkspaceHost>,
     target: Target,
@@ -147,7 +147,7 @@ pub async fn workspace_preview(
     }
     let flag = stop.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        runtime::run(plugin.source().into(), input, flag)
+        runtime::run(plugin.text_source().ok_or("denied")?.into(), input, flag)
     })
     .await
     .unwrap_or_else(|_| Err("worker".into()));
@@ -165,7 +165,7 @@ pub async fn workspace_preview(
 }
 
 #[tauri::command]
-pub fn workspace_cancel(window: WebviewWindow, host: State<WorkspaceHost>, request: String) {
+pub fn workspace_cancel(window: Window, host: State<WorkspaceHost>, request: String) {
     if window.label() == "main" {
         host.cancel(Some(&request));
     }
@@ -173,7 +173,7 @@ pub fn workspace_cancel(window: WebviewWindow, host: State<WorkspaceHost>, reque
 
 #[tauri::command]
 pub fn workspace_confirm(
-    window: WebviewWindow,
+    window: Window,
     state: State<AppState>,
     host: State<WorkspaceHost>,
     token: String,

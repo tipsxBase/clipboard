@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MilkO Markdown</title>
+  </head>
+  <body>
+    <header class="app-header">
+      <strong>MilkO <span>Markdown</span></strong>
+      <div class="header-tools">
+        <button id="find" type="button" title="Cmd/Ctrl+F">查找替换</button>
+        <button id="options" type="button">选项</button>
+        <button id="shortcuts" type="button">快捷键</button>
+      </div>
+    </header>
+    <aside id="notice" role="alert" hidden></aside>
+    <main id="app" aria-label="MilkO Markdown"></main>
+    <script type="module" src="/src/features/knowledge/source-editor/milko/frame.ts"></script>
+  </body>
+</html>

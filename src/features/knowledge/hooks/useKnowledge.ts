@@ -158,6 +158,20 @@ export function useKnowledge(): UseKnowledgeReturn {
   }, [loadGroups, loadAllGroups]);
 
   useEffect(() => {
+    const unlisten = listen('sync-changed', () => {
+      void refreshGroups();
+      void loadItems();
+    }).catch((error) => {
+      console.error('Failed to listen for sync changes:', error);
+    });
+    return () => {
+      void unlisten.then((cleanup) => {
+        if (typeof cleanup === 'function') cleanup();
+      });
+    };
+  }, [refreshGroups, loadItems]);
+
+  useEffect(() => {
     const unlisten = listen('knowledge-chat-note-changed', () => {
       void loadItems();
     }).catch((error) => {

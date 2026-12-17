@@ -91,6 +91,7 @@ export function WorkspaceProposal({ target, close }: { target: Target; close: ()
       }}
     >
       <DialogContent
+        className={daily ? 'w-sm' : undefined}
         onCloseAutoFocus={(e) => {
           if (applied.current && target.kind === 'selection') {
             e.preventDefault();

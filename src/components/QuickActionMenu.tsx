@@ -1,3 +1,4 @@
+import { useLocalPlugins, type LocalPlugin } from '@/features/plugins/localStore';
 /**
  * QuickActionMenu Component - React version
  *
@@ -30,12 +31,26 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
   const { t } = useTranslation();
   const { getActionsForItem, executeAction } = useQuickActions();
   const [isOpen, setIsOpen] = useState(false);
-  const [selected, setSelected] = useState<ClipboardItem | null>(null);
+  const [selected, setSelected] = useState<{ item: ClipboardItem; local?: LocalPlugin } | null>(
+    null
+  );
   const enabled = usePluginStore((state) => state.status === 'enabled');
-  const eligible = enabled && item.kind === 'text' && !!item.id && !item.is_sensitive;
+  const installed = useLocalPlugins((s) => s.entries);
+  const entries = useMemo(() => installed.filter((p) => !p.contributes), [installed]);
+  const eligible = item.kind === 'text' && !!item.id && !item.is_sensitive;
 
   // A later re-enable or recycled row must never restart a previously selected action.
-  if (selected && (!eligible || selected.id !== item.id || selected.content !== item.content)) {
+  if (
+    selected &&
+    (!eligible ||
+      selected.item.id !== item.id ||
+      selected.item.content !== item.content ||
+      (selected.local
+        ? !entries.some(
+            (p) => p.enabled && p.id === selected.local?.id && p.digest === selected.local.digest
+          )
+        : !enabled))
+  ) {
     setSelected(null);
   }
 
@@ -53,7 +68,8 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
     }
   };
 
-  if (actions.length === 0 && !onEdit) return null;
+  if (actions.length === 0 && !onEdit && !(eligible && (enabled || entries.some((p) => p.enabled))))
+    return null;
 
   return (
     <>
@@ -102,18 +118,37 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
               {t(action.labelKey)}
             </DropdownMenuItem>
           ))}
-          {eligible && (
+          {eligible && enabled && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-xs"
                 onSelect={(event) => {
                   event.stopPropagation();
-                  setSelected(item);
+                  setSelected({ item });
                 }}
               >
                 {t('plugins.format')}
               </DropdownMenuItem>
+            </>
+          )}
+          {eligible && entries.some((p) => p.enabled) && (
+            <>
+              <DropdownMenuSeparator />
+              {entries
+                .filter((p) => p.enabled)
+                .map((local) => (
+                  <DropdownMenuItem
+                    key={local.id}
+                    className="max-w-80 break-all text-xs"
+                    onSelect={(e) => {
+                      e.stopPropagation();
+                      setSelected({ item, local });
+                    }}
+                  >
+                    {local.name} · {local.id}
+                  </DropdownMenuItem>
+                ))}
             </>
           )}
           {onEdit && (
@@ -133,8 +168,13 @@ export function QuickActionMenu({ item, onActionDone, onMenuOpen, onEdit }: Quic
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {eligible && selected && selected.id === item.id && (
-        <PluginPreview item={selected} close={() => setSelected(null)} done={onActionDone} />
+      {eligible && selected && selected.item.id === item.id && (
+        <PluginPreview
+          item={selected.item}
+          local={selected.local}
+          close={() => setSelected(null)}
+          done={onActionDone}
+        />
       )}
     </>
   );

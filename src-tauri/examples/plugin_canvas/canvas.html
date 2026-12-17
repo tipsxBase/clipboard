@@ -72,6 +72,7 @@
       line.push([e.offsetX, e.offsetY]);
     };
     c.onlostpointercapture = () => {
+      if (pointer !== null && drawings[active].at(-1)?.length === 1) drawings[active].pop();
       pointer = null;
     };
     c.onkeydown = (e) => {

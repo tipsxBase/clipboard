@@ -58,7 +58,7 @@ pub(super) fn prepare_native_title_bar(
 }
 
 #[tauri::command]
-pub(crate) async fn main_window_controls_center(window: tauri::WebviewWindow) -> Option<f64> {
+pub(crate) async fn main_window_controls_center(window: tauri::Window) -> Option<f64> {
     if window.label() != "main" {
         return None;
     }
@@ -78,7 +78,7 @@ pub(crate) async fn main_window_controls_center(window: tauri::WebviewWindow) ->
 }
 
 #[cfg(target_os = "macos")]
-fn mac_controls_center(window: &tauri::WebviewWindow) -> Option<f64> {
+fn mac_controls_center(window: &tauri::Window) -> Option<f64> {
     use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
 
     // The Tauri window owns these AppKit views, which we only inspect on the main thread.
@@ -251,7 +251,7 @@ impl PopupReopenGuard {
 }
 
 pub fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         log::debug!(target: "clipo_window", "show main requested");
         let _ = window.show();
         let _ = window.unminimize();

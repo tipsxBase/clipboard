@@ -177,7 +177,7 @@ fn plugin_grants_are_independent_and_packages_cannot_be_swapped() {
             Plugin::Daily,
             &daily,
             Change::Install,
-            Some(Plugin::Selection.source().into())
+            Some(Plugin::Selection.text_source().unwrap().into())
         )
         .is_err());
     for (plugin, path) in [(Plugin::Daily, &daily), (Plugin::Selection, &selection)] {
@@ -203,4 +203,54 @@ fn retired_selection_plugin_is_not_an_ipc_target() {
     assert!(
         serde_json::from_str::<workspace::Target>(r#"{"kind":"selection","text":"abc"}"#).is_err()
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn local_preview_checks_package_again_on_delivery_and_copy() {
+    let f = Fixture::new();
+    let root = f.path.parent().unwrap();
+    let sample = include_str!("../../../website/static/plugins/line-count.js");
+    let id = "example.line-count";
+    let hash = package::digest(sample);
+    local::change(
+        root,
+        local::Action::Install {
+            source: sample.into(),
+        },
+    )
+    .unwrap();
+    for finish in [false, true] {
+        local::change(
+            root,
+            local::Action::Enable {
+                id: id.into(),
+                digest: hash.clone(),
+            },
+        )
+        .unwrap();
+        let (flag, program) = f
+            .host
+            .begin_call(
+                &f.path,
+                &f.db,
+                f.id,
+                TEXT,
+                "test".into(),
+                Some(LocalRequest {
+                    id: id.into(),
+                    digest: hash.clone(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(program, sample);
+        if finish {
+            f.finish(&flag).unwrap();
+        }
+        local::change(root, local::Action::Disable { id: id.into() }).unwrap();
+        if !finish {
+            assert!(f.finish(&flag).is_err());
+        }
+        f.assert_no_copy();
+    }
 }

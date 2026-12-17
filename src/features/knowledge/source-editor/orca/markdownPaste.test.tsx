@@ -138,7 +138,7 @@ it('uploads a pasted screenshot and saves a local Markdown image reference', asy
     extension: 'png',
   });
   expect(convertFileSrc).toHaveBeenCalledWith('/images/pasted.png');
-  expect(editor.querySelector('img')?.getAttribute('src')).toBe(
+  expect(editor.querySelector('img[src]')?.getAttribute('src')).toBe(
     'asset://localhost/images/pasted.png'
   );
   expect(ref.current?.readForSave()).toContain('![截图](asset://localhost/images/pasted.png)');
@@ -172,7 +172,7 @@ it('keeps mixed rich text when the clipboard also contains an image file', async
     imagePaste(editor, false, '<p>备注 <img src="https://example.com/chart.png"></p>');
   });
   expect(editor.textContent).toContain('备注');
-  expect(editor.querySelector('img')?.getAttribute('src')).toBe('https://example.com/chart.png');
+  expect(editor.querySelector('img[src]')?.getAttribute('src')).toBe('https://example.com/chart.png');
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -190,7 +190,7 @@ it('does not insert a pending image after intervening edits', async () => {
   await act(async () => expect(ref.current?.readForSave()).toBeNull());
   await paste(editor, '后来输入的文字');
   await act(async () => finish('/images/pasted.png'));
-  expect(editor.querySelector('img')).toBeNull();
+  expect(editor.querySelector('img[src]')).toBeNull();
   expect(ref.current?.readForSave()).toContain('后来输入的文字');
   expect(host.textContent).toContain(i18n.t('knowledge.editorImagePastePositionChanged'));
 });

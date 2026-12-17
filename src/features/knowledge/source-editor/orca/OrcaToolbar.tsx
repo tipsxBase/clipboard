@@ -1,32 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
-import {
-  Bold,
-  Code2,
-  Ellipsis,
-  Heading1,
-  Heading2,
-  Heading3,
-  Heading4,
-  Heading5,
-  Heading6,
-  ImagePlus,
-  Italic,
-  Link2,
-  List,
-  ListCollapse,
-  ListOrdered,
-  ListTodo,
-  Minus,
-  Pilcrow,
-  Quote,
-  Redo2,
-  Strikethrough,
-  Table2,
-  Undo2,
-  type LucideIcon,
-} from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
+import { useNoteDrawing } from './NoteDrawing';
+import { icons } from './commandIcons';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -65,34 +42,12 @@ const inlinePriority = [
 ];
 const overflow = [
   { label: '标题', ids: ['h4', 'h5', 'h6'] },
-  { label: '插入内容', ids: ['details', 'table', 'code', 'inlineCode', 'mermaid', 'divider'] },
+  {
+    label: '插入内容',
+    drawings: true,
+    ids: ['details', 'table', 'code', 'inlineCode', 'mermaid', 'divider'],
+  },
 ];
-const icons: Record<string, LucideIcon> = {
-  paragraph: Pilcrow,
-  h1: Heading1,
-  h2: Heading2,
-  h3: Heading3,
-  h4: Heading4,
-  h5: Heading5,
-  h6: Heading6,
-  bold: Bold,
-  italic: Italic,
-  strike: Strikethrough,
-  bullet: List,
-  ordered: ListOrdered,
-  task: ListTodo,
-  quote: Quote,
-  link: Link2,
-  image: ImagePlus,
-  table: Table2,
-  code: Code2,
-  inlineCode: Code2,
-  mermaid: Code2,
-  details: ListCollapse,
-  divider: Minus,
-  undo: Undo2,
-  redo: Redo2,
-};
 const commandLabel = (id: string) =>
   id === 'undo' ? '撤销' : id === 'redo' ? '重做' : richCommands.get(id)!.label;
 const preserveSelection = (event: React.MouseEvent) => {
@@ -102,10 +57,13 @@ const preserveSelection = (event: React.MouseEvent) => {
 export function OrcaToolbar({
   editor,
   onCommand,
+  onDrawingChange,
 }: {
-  editor: Editor | null;
+  editor: Editor;
+  onDrawingChange?: (active: boolean) => void;
   onCommand: (id: string) => boolean;
 }) {
+  const drawing = useNoteDrawing(editor, onDrawingChange);
   const didSelect = useRef(false);
   const lane = useRef<HTMLDivElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -244,6 +202,11 @@ export function OrcaToolbar({
                     </DropdownMenuItem>
                   );
                 })}
+                {'drawings' in group &&
+                  group.drawings &&
+                  drawing.items(() => {
+                    didSelect.current = true;
+                  })}
               </div>
             ))}
             <DropdownMenuSeparator />
@@ -252,6 +215,7 @@ export function OrcaToolbar({
             </DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
+        {drawing.content}
       </div>
     </div>
   );

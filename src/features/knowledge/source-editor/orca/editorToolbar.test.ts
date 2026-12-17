@@ -3,7 +3,13 @@ import { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createOrcaCodec, createOrcaExtensions } from './createOrcaExtensions';
 import { getRichSnapshot } from './draftSnapshot';
-import { applyLink, insertImage, captureMediaTarget } from './editorMedia';
+import {
+  applyLink,
+  insertImage,
+  captureMediaTarget,
+  drawingTarget,
+  applyDrawing,
+} from './editorMedia';
 import { readSlashQuery, runRichCommand, slashMatches } from './upstream/slashCommands';
 
 let editor: Editor;
@@ -37,6 +43,33 @@ describe('shared Orca editor commands', () => {
     expect(editor.getMarkdown()).toBe('#### 标题');
     editor.commands.undo();
     expect(editor.getMarkdown()).toBe('/h4');
+  });
+
+  it('recognizes a slash after whitespace but ignores paths and URLs', () => {
+    open('');
+    const prefix = '正文'.repeat(60) + ' ';
+    editor.commands.insertContent(prefix + '/toggle5');
+    const query = readSlashQuery(editor)!;
+    expect(query.from).toBe(prefix.length + 1);
+    expect(slashMatches(query).map(({ id }) => id)).toEqual(['toggle5']);
+    expect(runRichCommand(editor, 'toggle5', query)).toBe(true);
+    expect(editor.state.doc.firstChild?.textContent).toBe(prefix);
+    expect(editor.state.doc.lastChild?.attrs.variant).toBe('heading-5');
+    editor.commands.setContent('<p>https://example.com/h1</p>');
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    expect(readSlashQuery(editor)).toBeNull();
+  });
+
+  it('places the caret in the task paragraph and saves text typed after insertion', () => {
+    open('');
+    editor.commands.insertContent('/task');
+    expect(runRichCommand(editor, 'task', readSlashQuery(editor)!)).toBe(true);
+    const { $from } = editor.state.selection;
+    expect($from.parent.type.name).toBe('paragraph');
+    expect($from.node(-1).type.name).toBe('taskItem');
+    editor.commands.insertContent('整理笔记');
+    expect(editor.getMarkdown()).toBe('- [ ] 整理笔记');
+    expect(createOrcaCodec().parse(editor.getMarkdown()).toJSON()).toEqual(editor.getJSON());
   });
 
   it('applies a serializable strikethrough to selected text', () => {
@@ -160,4 +193,26 @@ describe('toolbar link and image targets', () => {
     expect(editor.getMarkdown()).toBe('![示例](/tauri.svg)');
     expect(getRichSnapshot(editor, createOrcaCodec())?.lossless).toBe(true);
   });
+});
+
+it('updates just one editable drawing and preserves its label, title and undo history', () => {
+  const old = '![架构](asset://localhost/old.png "标题")';
+  open(old + '\n\n' + old);
+  const target = drawingTarget(editor, 4)!;
+  expect(applyDrawing(editor, target, 'asset://localhost/new.png', 'Draw.io')).toBe(true);
+  expect(editor.getMarkdown()).toBe(old + '\n\n' + old.replace('old.png', 'new.png'));
+  expect(applyDrawing(editor, target, 'asset://localhost/stale.png', 'Draw.io')).toBe(false);
+  editor.commands.undo();
+  expect(editor.getMarkdown()).toBe(old + '\n\n' + old);
+});
+it('inserts a drawing in an empty paragraph and leaves mixed or remote content untouched', () => {
+  open('');
+  expect(
+    applyDrawing(editor, drawingTarget(editor)!, 'asset://localhost/new.png', 'Excalidraw')
+  ).toBe(true);
+  expect(editor.getMarkdown()).toBe('![Excalidraw](asset://localhost/new.png)');
+  editor.commands.setContent('mixed ![图](asset://localhost/img.png)', { contentType: 'markdown' });
+  expect(drawingTarget(editor, 1)).toBeNull();
+  editor.commands.setContent('![图](https://example.org/x.png)', { contentType: 'markdown' });
+  expect(drawingTarget(editor, 1)).toBeNull();
 });

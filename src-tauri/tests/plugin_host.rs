@@ -72,6 +72,10 @@ fn cancelled_during_execution() {
         .unwrap_err(),
         "cancelled"
     );
+    assert_eq!(
+        execute("s=>s", "after cancellation").unwrap(),
+        "after cancellation"
+    );
 }
 
 #[test]
@@ -139,4 +143,50 @@ fn workspace_packages_accept_only_their_projected_input() {
     assert_eq!(execute(daily, "2026-12-14").unwrap(), "# 2026-12-14\n\n");
     assert_eq!(execute(selection, "aBc 中文").unwrap(), "ABC 中文");
     assert_eq!(execute(selection, "ABC").unwrap(), "abc");
+}
+
+#[test]
+fn independent_line_count_example() {
+    let example = include_str!("../../website/static/plugins/line-count.js");
+    assert_eq!(execute(example, "一\r\n二\n三").unwrap(), "3");
+    assert_eq!(execute(example, "").unwrap(), "0");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn standalone_clpx_round_trip_in_real_sandbox() {
+    use serde_json::{json, Value};
+    use std::io::{Cursor, Read};
+    let mut zip = zip::ZipArchive::new(Cursor::new(
+        include_bytes!("../../plugin-sdk/example.checklist.clpx").as_slice(),
+    ))
+    .unwrap();
+    let mut source = String::new();
+    zip.by_name("main.js")
+        .unwrap()
+        .read_to_string(&mut source)
+        .unwrap();
+    let mut manifest = String::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut manifest)
+        .unwrap();
+    let script = format!("// {manifest}\n{source}");
+    let mut state = Value::Null;
+    let mut send = |action: Value, title: &str| {
+        let event = json!({"action":action,"state":state,"values":{"title":title}});
+        let raw = execute(&script, &event.to_string()).unwrap();
+        let reply: Value = serde_json::from_str(&raw).unwrap();
+        state = reply["state"].clone();
+        reply
+    };
+    assert_eq!(send(Value::Null, "")["state"], json!([]));
+    assert_eq!(
+        send(json!("add"), "检查文档")["state"][0]["title"],
+        "检查文档"
+    );
+    let toggled = send(json!("toggle-0"), "未提交");
+    assert_eq!(toggled["state"][0]["done"], true);
+    assert_eq!(toggled["blocks"][2]["value"], "未提交");
+    assert_eq!(send(json!("clear"), "")["state"], json!([]));
 }

@@ -155,6 +155,38 @@ describe('Orca-compatible fold Markdown', () => {
 });
 
 describe('fold editor save and reopen', () => {
+  function press(editor: Editor, key: string) {
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    );
+  }
+
+  it.each(['Backspace', 'Delete'])('removes a new empty section with %s', (key) => {
+    const editor = mount('');
+    expect(runRichCommand(editor, 'details')).toBe(true);
+    press(editor, key);
+    expect(editor.state.selection.$from.parent.type.name).toBe('paragraph');
+    expect(editor.getMarkdown()).toBe('');
+    editor.commands.insertContent('继续输入');
+    expect(editor.getMarkdown()).toBe('继续输入');
+  });
+
+  it('unwraps an empty title without losing collapsed body blocks or adjacent text', () => {
+    const original = '前文\n\n' + fold('', '**保留**\n\n第二段') + '\n\n后文';
+    const editor = mount(original);
+    editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize + 2);
+    press(editor, 'Backspace');
+    const codec = createOrcaCodec();
+    const session = enterRichMode(original, codec);
+    if (session.mode !== 'rich') throw new Error('Expected a rich-mode baseline');
+    expect(readKnowledgeMarkdown(codec, session, getRichSnapshot(editor, codec))).toEqual({
+      markdown: '前文\n\n**保留**\n\n第二段\n\n后文',
+    });
+    expect(editor.state.selection.$from.parent.textContent).toBe('保留');
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getMarkdown()).toBe(original);
+  });
+
   it('does not insert a fold inside a list item that the rich codec cannot verify', () => {
     const editor = mount('- item');
     editor.commands.setTextSelection(7);

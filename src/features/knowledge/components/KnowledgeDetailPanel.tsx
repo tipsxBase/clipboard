@@ -499,6 +499,7 @@ export function KnowledgeDetailPanel({
           initialMarkdown={item.content ?? ''}
           editable={!isArchived}
           onDirtyChange={setBodyDirty}
+          onSaveShortcut={handleSave}
           onNavigateToItem={onNavigateToItem}
         />
       </div>

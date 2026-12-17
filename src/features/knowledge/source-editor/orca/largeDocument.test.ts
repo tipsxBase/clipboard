@@ -97,3 +97,23 @@ it('opens formatted Markdown without proving every source block, but proves the 
   });
   expect(proof.mock.calls.length).toBeGreaterThan(0);
 });
+
+it('opens MilkO empty paragraphs, keeps their source on nearby edits and rejects arbitrary HTML', () => {
+  const codec = createOrcaCodec();
+  const source = '前文\n\n<br />\n\n后文';
+  const opened = codec.admit(source);
+  expect(opened.status).toBe('rich');
+  if (opened.status !== 'rich') return;
+  expect(opened.document.content?.map((n) => n.type)).toEqual([
+    'paragraph',
+    'paragraph',
+    'paragraph',
+  ]);
+  expect(opened.document.content?.[1].content ?? []).toEqual([]);
+  const edited = opened.canonical.replace('后文', '修改');
+  expect(commitRichDraft(source, opened.canonical, edited, codec)).toEqual({
+    status: 'committable',
+    markdown: source.replace('后文', '修改'),
+  });
+  expect(codec.admit('前文\n\n<br class="custom" />\n\n后文').status).toBe('source');
+});

@@ -27,7 +27,7 @@ import type { DetailsToken } from './upstream/detailsMarkdown';
 function createMarked(validateTokens?: (tokens: TokensList) => void): typeof marked {
   const instance = new Marked({ gfm: true });
   const Lexer = instance.Lexer;
-  // Tiptap 3.22.5 constructs its lexer without passing options.
+  // Tiptap constructs its lexer without passing options.
   const ScopedLexer = class extends Lexer {
     private readonly guardedTokenizer?: MarkdownBlockTokenizer;
 
@@ -48,6 +48,13 @@ function createMarked(validateTokens?: (tokens: TokensList) => void): typeof mar
 
     lex(source: string): TokensList {
       const tokens = super.lex(source);
+      // MilkO represents an empty paragraph with a standalone, attribute-free
+      // break. Convert only that marker before the raw HTML guard runs.
+      for (const [index, token] of tokens.entries()) {
+        if (token.type === 'html' && /^<br\s*\/?>$/i.test(token.raw.trim())) {
+          tokens[index] = { type: 'paragraph', raw: token.raw, text: '', tokens: [] };
+        }
+      }
       // Validate the exact tokens Tiptap will consume, without a separate lexer pass.
       validateTokens?.(tokens);
       return tokens;
@@ -246,28 +253,6 @@ const OrcaImage = Image.extend({
   },
 }).configure({ inline: true, allowBase64: true });
 
-function escapeLinkLabels(node: JSONContent): JSONContent {
-  if (node.type === 'text' && node.marks?.some((mark) => mark.type === 'link')) {
-    return { ...node, text: node.text?.replace(/[[\]\\]/g, (char) => '\\' + char) };
-  }
-  return node.content ? { ...node, content: node.content.map(escapeLinkLabels) } : node;
-}
-
-function withLinkLabelEscapes(manager: MarkdownManager): MarkdownManager {
-  // Tiptap renders mark delimiters around text separately, so the link
-  // extension's renderer never receives the real label to escape.
-  const serialize = manager.serialize.bind(manager);
-  manager.serialize = (document) => serialize(escapeLinkLabels(document));
-  return manager;
-}
-
-const OrcaMarkdown = Markdown.extend({
-  onBeforeCreate(event) {
-    this.parent?.(event);
-    if (this.editor.markdown) withLinkLabelEscapes(this.editor.markdown);
-  },
-});
-
 export function createOrcaExtensions(
   includeMarkdown = true,
   codeBlockView?: NodeViewConstructor
@@ -304,7 +289,7 @@ export function createOrcaExtensions(
     ...detailsExtensions,
   ];
   return includeMarkdown
-    ? [...extensions, OrcaMarkdown.configure({ marked: createMarked() })]
+    ? [...extensions, Markdown.configure({ marked: createMarked() })]
     : extensions;
 }
 
@@ -321,7 +306,7 @@ export function createOrcaCodec(): OrcaCodec {
   const extensions = createOrcaExtensions(false);
   const schema = getSchema(extensions);
   const instance = createMarked(validateDocumentTokens);
-  const manager = withLinkLabelEscapes(new MarkdownManager({ extensions, marked: instance }));
+  const manager = new MarkdownManager({ extensions, marked: instance });
   const lex = (source: string) => instance.lexer(source);
   function validateDocumentTokens(tokens: TokensList) {
     if (Object.keys(tokens.links).length) throw new Error('引用式链接或脚注需要源码模式。');

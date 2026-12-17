@@ -1,6 +1,7 @@
 // Adapted from Orca, MIT, Copyright (c) 2026 Lovecast Inc. See LICENSE.
 import type { Node } from '@tiptap/pm/model';
 import { diffArrays } from 'diff';
+import { extractAbsorbedBlankLines } from '@tiptap/markdown';
 import type { Token } from 'marked';
 import { reconcileSourcePatch, restoreSourceEol, toLf } from './sourceReconcile';
 
@@ -16,7 +17,8 @@ export function readBlockSource(
 ): BlockDocument | null {
   const lf = toLf(source);
   const doc = parse(lf);
-  const tokens = lex(lf);
+  // Match MarkdownManager 3.31 when headings absorb trailing paragraph separators.
+  const tokens = extractAbsorbedBlankLines(lex(lf));
   if (tokens.map((token) => token.raw).join('') !== lf) return null;
   const blocks: Block[] = [];
   let leading = '';

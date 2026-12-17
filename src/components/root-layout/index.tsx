@@ -1,10 +1,16 @@
+import { registerStandaloneViews } from '@/features/workspace/StandaloneView';
+import { useLocalPlugins } from '@/features/plugins/localStore';
 import { pluginStores } from '@/features/plugins/pluginStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
-import { Outlet, useMatch } from 'react-router-dom';
+import { Outlet, useMatch, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import type { Contributions } from '@/features/workspace/collection';
+import { boardSession, type EditorPlugin } from '@/features/workspace/boardSession';
+import { workspace } from '@/features/workspace/registry';
 import { WorkspaceRail } from '@/components/WorkspaceRail';
 import { PermissionDialog } from '@/components/PermissionDialog';
 import { UpdateDialog } from '@/components/UpdateDialog';
@@ -17,34 +23,83 @@ import type { WorkspaceOutletContext } from './workspaceContext';
 import './workspaceLayout.css';
 
 const KNOWLEDGE_WIDTH_KEY = 'kb-item-list-width';
-const clampKnowledgeWidth = (width: number) => Math.max(200, Math.min(400, width));
+const clampSidebarWidth = (width: number) => Math.max(200, Math.min(400, width));
+
+function useEditorPlugin(plugin: EditorPlugin) {
+  const { i18n } = useTranslation();
+  const enabled = pluginStores[plugin]((state) => state.status === 'enabled');
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    let handle: ReturnType<typeof workspace.register> | undefined;
+    void invoke<Contributions>('plugin_contributions', { plugin })
+      .then(({ activity, view }) => {
+        if (disposed) return;
+        const title = activity?.title;
+        handle = workspace.register({
+          installation: `clipo.${plugin}`,
+          view: 'board',
+          title: title ?? i18n.t('plugins.' + plugin),
+          activity: activity && title ? { ...activity, title } : undefined,
+          create: () =>
+            boardSession(
+              i18n.t('workspace.failed'),
+              i18n.t('plugins.retry'),
+              view.type === 'collection',
+              plugin
+            ),
+        });
+      })
+      .catch(() => {
+        if (!disposed) pluginStores[plugin].setState({ error: true });
+      });
+    return () => {
+      disposed = true;
+      handle?.unregister();
+    };
+  }, [enabled, i18n, plugin]);
+}
 
 export function RootLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const isKnowledge = Boolean(useMatch('/knowledge/*'));
+  const { pathname } = useLocation();
+  const extension = useMatch('/extensions/:instanceId?');
+  const isExtension = Boolean(extension);
+  const activeExtension = useStore(workspace.store, (state) =>
+    state.entries.find((entry) => entry.id === extension?.params.instanceId)
+  );
   const isKnowledgeTrash = Boolean(useMatch('/knowledge/trash'));
+  const hasSidebar = !isKnowledgeTrash && (!isExtension || !!activeExtension?.session?.collection);
+  useEffect(() => workspace.rememberModule(pathname), [pathname]);
+  const isKnowledge = Boolean(useMatch('/knowledge/*'));
   const isChat = Boolean(useMatch('/chat/*'));
-  const [knowledgeSidebarWidth, setKnowledgeSidebarWidth] = useState(() => {
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
     const stored = Number(
       localStorage.getItem(KNOWLEDGE_WIDTH_KEY) ?? localStorage.getItem('kb-left-panel-width')
     );
-    return Number.isFinite(stored) && stored > 0 ? clampKnowledgeWidth(stored) : 280;
+    return Number.isFinite(stored) && stored > 0 ? clampSidebarWidth(stored) : 280;
   });
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const [screenshotError, setScreenshotError] = useState<string | null>(null);
   const { t } = useTranslation();
 
   useEffect(() => {
+    void useLocalPlugins.getState().refreshMarket(true);
+    void useLocalPlugins.getState().update();
     for (const store of Object.values(pluginStores)) void store.getState().refresh();
   }, []);
+
+  useEffect(registerStandaloneViews, []);
+  useEditorPlugin('canvas');
+  useEditorPlugin('drawio');
 
   const settings = useSettings();
   const updater = useUpdater();
   const { loadConfig, setupConfigListeners } = settings;
 
-  const resizeKnowledgeSidebar = useCallback((delta: number) => {
-    setKnowledgeSidebarWidth((previous) => {
-      const next = clampKnowledgeWidth(previous + delta);
+  const resizeSidebar = useCallback((delta: number) => {
+    setSidebarWidth((previous) => {
+      const next = clampSidebarWidth(previous + delta);
       localStorage.setItem(KNOWLEDGE_WIDTH_KEY, String(next));
       return next;
     });
@@ -103,30 +158,38 @@ export function RootLayout() {
   return (
     <div
       className="clipo-workspace relative flex h-screen overflow-hidden bg-background"
-      data-module={isChat ? 'chat' : isKnowledge ? 'knowledge' : 'clipboard'}
-      data-sidebar={sidebarCollapsed || isKnowledgeTrash ? 'collapsed' : 'expanded'}
+      data-module={
+        isExtension ? 'extensions' : isChat ? 'chat' : isKnowledge ? 'knowledge' : 'clipboard'
+      }
+      data-sidebar={sidebarCollapsed || !hasSidebar ? 'collapsed' : 'expanded'}
+      data-board-blocked={
+        settings.showSettings || updater.showUpdateDialog || Boolean(screenshotError)
+      }
       data-window-frame={mainWindowFrame()}
       onDrop={(event) => {
         // A file dropped outside a drop target must not navigate the WebView away from Clipo.
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
       }}
-      style={
-        { '--knowledge-sidebar-preferred-width': `${knowledgeSidebarWidth}px` } as CSSProperties
-      }
+      style={{ '--workspace-sidebar-preferred-width': `${sidebarWidth}px` } as CSSProperties}
     >
       <WindowChrome
-        sidebarCollapsed={sidebarCollapsed || isKnowledgeTrash}
-        hasSidebar={!isKnowledgeTrash}
+        sidebarCollapsed={sidebarCollapsed || !hasSidebar}
+        hasSidebar={hasSidebar}
         onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
-        workspaceLabel={t(
-          isChat
-            ? 'chat.workspace'
-            : isKnowledge
-              ? isKnowledgeTrash
-                ? 'knowledge.trash'
-                : 'knowledge.tabKnowledge'
-              : 'knowledge.tabClipboard'
-        )}
+        workspaceLabel={
+          activeExtension?.activity?.title ??
+          t(
+            isExtension
+              ? 'workspace.title'
+              : isChat
+                ? 'chat.workspace'
+                : isKnowledge
+                  ? isKnowledgeTrash
+                    ? 'knowledge.trash'
+                    : 'knowledge.tabKnowledge'
+                  : 'knowledge.tabClipboard'
+          )
+        }
       />
 
       <WorkspaceRail onOpenSettings={settings.openSettings} />
@@ -136,7 +199,7 @@ export function RootLayout() {
             {
               settings,
               sidebarCollapsed,
-              resizeKnowledgeSidebar,
+              resizeSidebar,
               updater,
             } satisfies WorkspaceOutletContext
           }

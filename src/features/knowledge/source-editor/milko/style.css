@@ -1,0 +1,167 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: var(--background, #fff);
+  color: var(--foreground, #222);
+}
+body {
+  margin: 0;
+}
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border, #8884);
+  font-size: 13px;
+}
+.app-header strong {
+  letter-spacing: -0.02em;
+}
+.app-header strong span {
+  font-weight: 400;
+  opacity: 0.6;
+  margin-left: 5px;
+}
+#status {
+  font-size: 12px;
+  opacity: 0.65;
+}
+#notice {
+  padding: 12px 24px;
+  background: var(--muted, #8882);
+  font-size: 13px;
+}
+#notice {
+  border-left: 3px solid #c68b38;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  padding: 5px 10px;
+  margin: 0 8px 4px 0;
+}
+summary {
+  cursor: pointer;
+}
+#app {
+  max-width: var(--milko-editor-width, 960px);
+  margin: 0 auto;
+}
+:root[data-milko-editor-theme='clipo'] .milkdown {
+  --crepe-color-background: var(--background, #fff);
+  --crepe-color-on-background: var(--foreground, #222);
+  --crepe-color-surface: var(--popover, #f5f5f5);
+  --crepe-color-surface-low: var(--muted, #eee);
+  --crepe-color-on-surface: var(--foreground, #222);
+  --crepe-color-on-surface-variant: var(--muted-foreground, #666);
+  --crepe-color-outline: var(--border, #aaa);
+  --crepe-color-primary: var(--primary, #4462a0);
+  --crepe-color-secondary: var(--accent, #ddd);
+  --crepe-color-on-secondary: var(--accent-foreground, #222);
+  --crepe-color-inverse: var(--foreground, #222);
+  --crepe-color-on-inverse: var(--background, #fff);
+  --crepe-color-hover: var(--accent, #8882);
+  --crepe-color-selected: var(--accent, #8883);
+  --crepe-color-inline-area: var(--muted, #8882);
+  --crepe-color-inline-code: var(--foreground, #444);
+  --crepe-font-title: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --crepe-font-default: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --crepe-font-code: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+.milkdown .ProseMirror {
+  padding: 32px 56px 120px;
+  min-height: 65vh;
+  font-size: var(--milko-font-size, 16px);
+  line-height: 1.7;
+}
+.milkdown .ProseMirror h1 {
+  font-size: 2rem;
+  letter-spacing: -0.035em;
+}
+.milkdown .ProseMirror h2 {
+  font-size: 1.5rem;
+  letter-spacing: -0.025em;
+}
+.milkdown .ProseMirror:focus {
+  outline: none;
+}
+/* Keep the native caret visible when the frame is focused. */
+.milkdown .ProseMirror {
+  caret-color: var(--crepe-color-on-background);
+}
+.milkdown .ProseMirror ::selection {
+  background: var(--crepe-color-selected);
+}
+@media (max-width: 600px) {
+  .milkdown .ProseMirror {
+    padding: 24px 28px 90px;
+  }
+}
+.milko-mermaid-preview {
+  padding: 16px 8px;
+  overflow-x: auto;
+}
+.milko-mermaid-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.milko-mermaid-error {
+  color: var(--destructive, #c44);
+  white-space: pre-wrap;
+  padding: 16px;
+}
+.app-header {
+  padding-left: 52px;
+}
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.header-tools button {
+  margin: 0;
+  border: 1px solid var(--border, #8885);
+  border-radius: 5px;
+  background: var(--muted, #8882);
+  color: inherit;
+}
+.milkdown .ProseMirror li::marker {
+  color: var(--crepe-color-on-surface-variant);
+}
+.milko-html-preview {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: normal;
+}
+.milko-html-preview table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.milko-html-preview td,
+.milko-html-preview th {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+}
+.milko-html-preview img {
+  max-width: 100%;
+  height: auto;
+}
+.milko-html-preview details {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.app-header {
+  padding-block: 7px;
+  padding-right: 12px;
+}
+.header-tools {
+  gap: 5px;
+}

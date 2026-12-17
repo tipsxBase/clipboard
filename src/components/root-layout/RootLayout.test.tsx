@@ -73,7 +73,10 @@ beforeEach(async () => {
           savedDays = Number(args.knowledgeTrashRetentionDays);
         return;
       }
-      if (command === 'get_rules') return [];
+      if (command === 'get_rules' || command === 'local_plugins') return [];
+      if (command === 'plugin_market') return null;
+      if (command === 'plugin_status') return 'available';
+      if (command === 'editor_release') return { status: 'available', versions: [] };
       if (command === 'check_screen_recording_permission') return true;
       return false;
     });
@@ -165,9 +168,8 @@ it('blocks invalid retention and preserves the new value when writing fails', as
   await enterDays('365');
   await act(async () => saveButton().click());
   expect(field().value).toBe('365');
-  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
-    'Write failed'
-  );
+  const alerts = Array.from(document.querySelectorAll('[role="dialog"] [role="alert"]'));
+  expect(alerts.map((alert) => alert.textContent)).toContain('toast.settingsSaveErrorWrite failed');
 });
 
 it('shows the full OpenCode notice under About Clipo and Third-party licenses', async () => {

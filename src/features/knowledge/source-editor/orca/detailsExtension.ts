@@ -82,6 +82,28 @@ const detailsView: NodeViewConstructor = (initialNode, view, getPos) => {
   };
 };
 
+function unwrapEmptySummary(editor: Editor): boolean {
+  const { state, view } = editor;
+  const { $from, empty } = state.selection;
+  if (
+    !view.editable ||
+    view.composing ||
+    !empty ||
+    $from.parent.type.name !== 'detailsSummary' ||
+    $from.parent.content.size
+  )
+    return false;
+
+  const depth = $from.depth - 1;
+  const section = $from.node(depth);
+  const start = $from.before(depth);
+  // Lift the body intact, including hidden blocks or the initial empty paragraph.
+  const tr = state.tr.replaceWith(start, $from.after(depth), section.child(1).content);
+  tr.setSelection(Selection.near(tr.doc.resolve(start), 1));
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
 function enterDetailsBody(editor: Editor): boolean {
   const { state, view } = editor;
   const { $from, empty } = state.selection;
@@ -127,7 +149,7 @@ function exitEmptyDetailsBody(editor: Editor): boolean {
   return true;
 }
 
-export function appendDetailsCommand(chain: Chain): Chain {
+export function appendDetailsCommand(chain: Chain, variant: string | null = null): Chain {
   return chain.command(({ tr, dispatch }) => {
     const { $from, empty } = tr.selection;
     if (
@@ -146,7 +168,7 @@ export function appendDetailsCommand(chain: Chain): Chain {
     const index = $position.index();
     if (!$position.parent.canReplaceWith(index, index + (replace ? 1 : 0), details)) return false;
     if (dispatch) {
-      const section = details.create({ open: true }, [
+      const section = details.create({ open: true, variant }, [
         detailsSummary.create(),
         detailsContent.create(null, paragraph.create()),
       ]);
@@ -187,6 +209,8 @@ const Details = Node.create({
       detailsView(node, view, getPos, decorations, innerDecorations),
   addKeyboardShortcuts() {
     return {
+      Backspace: () => unwrapEmptySummary(this.editor),
+      Delete: () => unwrapEmptySummary(this.editor),
       Enter: () => enterDetailsBody(this.editor) || exitEmptyDetailsBody(this.editor),
       'Shift-Enter': () => enterDetailsBody(this.editor),
     };

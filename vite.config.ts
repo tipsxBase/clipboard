@@ -9,6 +9,9 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: { input: ['index.html', 'milko.html'] },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

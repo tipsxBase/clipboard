@@ -22,12 +22,33 @@ fn place(webview: Webview, layout: Layout, latest: State<'_, Mutex<u64>>) -> Res
         let bounds = webview.bounds()?;
         let origin = bounds.position.to_logical::<i32>(scale);
         let size = bounds.size.to_logical::<i32>(scale);
-        let Some(c) = layout.clip(size.height).filter(|_| size.width > 80) else {
+        // WKWebView reserves the native title area in the note page. The child
+        // frame uses window coordinates. AppKit already reports logical points.
+        #[cfg(target_os = "macos")]
+        let (frame_top, viewport) = {
+            use objc2_app_kit::NSWindow;
+            let Some(_main) = objc2::MainThreadMarker::new() else {
+                return canvas.hide();
+            };
+            // SAFETY: this live Tauri window owns the NSWindow on the main thread.
+            let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+            let content = native.contentLayoutRect();
+            let (top, height) = layout::content_area(
+                native.frame().size.height,
+                content.origin.y,
+                content.size.height,
+                size.height,
+            );
+            (origin.y + top, height)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (frame_top, viewport) = (origin.y, size.height);
+        let Some(c) = layout.clip(viewport).filter(|_| size.width > 80) else {
             return canvas.hide();
         };
         let inset = if layout.expanded { 0 } else { 40 };
         canvas.set_bounds(Rect {
-            position: LogicalPosition::new(origin.x + inset, origin.y + c.y).into(),
+            position: LogicalPosition::new(origin.x + inset, frame_top + c.y).into(),
             size: LogicalSize::new((size.width - 2 * inset) as u32, c.height as u32).into(),
         })?;
         canvas.eval(format!(
@@ -104,7 +125,20 @@ fn resource(
 fn main() {
     let mut context = tauri::generate_context!();
     context.config_mut().app.windows.clear();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Leave Cmd+Z to the focused canvas. The default Edit menu sends it to
+    // AppKit's text undo manager, which has no record of canvas strokes.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(|app| {
+        use tauri::menu::{MenuBuilder, SubmenuBuilder};
+        let lab = SubmenuBuilder::new(app, "Clipo")
+            .close_window()
+            .separator()
+            .quit()
+            .build()?;
+        MenuBuilder::new(app).item(&lab).build()
+    });
+    builder
         .manage(Mutex::new(0u64))
         .register_uri_scheme_protocol("notelab", |ctx, req| {
             resource(

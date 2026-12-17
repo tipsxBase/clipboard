@@ -19,6 +19,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+zip = { version = "=4.6.1", default-features = false, features = ["deflate-flate2"] }
+png = "=0.18.0"
+ring = "0.17"
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+zeroize = "1"
+quick-xml = "0.38"
+percent-encoding = "2"
 rquickjs = "0.15"
 sha2 = "0.10"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png", "unstable"] }

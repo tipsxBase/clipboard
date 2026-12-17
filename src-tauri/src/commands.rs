@@ -119,7 +119,7 @@ pub fn request_screenshot(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = start_capture(app.clone(), app.state()).await {
             log::error!("Screenshot failed: {}", error);
-            if let Some(main_window) = app.get_webview_window("main") {
+            if let Some(main_window) = app.get_window("main") {
                 let _ = main_window.show();
                 let _ = main_window.set_focus();
             }
@@ -1265,8 +1265,16 @@ fn with_capture_ns_window<T>(
     window: &tauri::WebviewWindow,
     action: impl FnOnce(&objc2_app_kit::NSWindow) -> T,
 ) -> tauri::Result<T> {
-    let native = window.ns_window()?;
-    // All callers run on the main thread and keep the owning WebViewWindow alive.
+    with_native_window(window.ns_window(), action)
+}
+
+#[cfg(target_os = "macos")]
+fn with_native_window<T>(
+    native: tauri::Result<*mut std::ffi::c_void>,
+    action: impl FnOnce(&objc2_app_kit::NSWindow) -> T,
+) -> tauri::Result<T> {
+    let native = native?;
+    // All callers run on the main thread and keep the owning window alive.
     Ok(action(unsafe { &*native.cast::<objc2_app_kit::NSWindow>() }))
 }
 
@@ -1381,7 +1389,7 @@ async fn dismiss_macos_capture_windows(
 
     let own_pid = u64::from(std::process::id());
     let visible_overlays = overlays.clone();
-    let main = app.get_webview_window("main");
+    let main = app.get_window("main");
     let (send, handoff) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let overlay_is_key = visible_overlays.iter().any(|window| {
@@ -1393,7 +1401,7 @@ async fn dismiss_macos_capture_windows(
         // is being removed and the previous app is still gaining activation.
         let stashed = source.and_then(|_| {
             let main = main?;
-            with_capture_ns_window(&main, |window| {
+            with_native_window(main.ns_window(), |window| {
                 if window.isVisible() {
                     window.orderOut(None);
                     true
@@ -1439,7 +1447,7 @@ async fn dismiss_macos_capture_windows(
             let _ = window.close();
         }
         if let Some(main) = stashed {
-            let _ = with_capture_ns_window(&main, |window| {
+            let _ = with_native_window(main.ns_window(), |window| {
                 if !window.isVisible() {
                     if NSRunningApplication::currentApplication().isActive() {
                         // If macOS did not accept the handoff, keep this window
@@ -2860,7 +2868,7 @@ pub fn get_app_version() -> String {
 /// Stream a conversation from Clipo’s bundled OpenCode process.
 #[tauri::command]
 pub async fn stream_agent_chat(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, crate::opencode_chat::ChatControl>,
     request: crate::opencode_chat::AgentStreamRequest,
@@ -2870,7 +2878,7 @@ pub async fn stream_agent_chat(
 
 #[tauri::command]
 pub fn cancel_agent_chat(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<'_, crate::opencode_chat::ChatControl>,
 ) {
     crate::opencode_chat::cancel(&window, &control);

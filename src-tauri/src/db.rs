@@ -11,7 +11,10 @@ use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension, 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+pub(crate) mod sync;
 mod plugin_notes;
+pub(crate) mod plugin_private;
+pub(crate) mod plugin_collection;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -621,13 +624,14 @@ impl Database {
         Ok(())
     }
 
-    /// Create a new database with all tables.
-    /// No migration needed - fresh database design.
+    /// Open or migrate the local database.
     pub fn new<P: AsRef<Path>>(path: P, crypto: Arc<Crypto>) -> Result<Self> {
         let mut conn = Connection::open(path)?;
 
         // Create all tables in one transaction
         let tx = conn.transaction()?;
+
+        plugin_private::initialize(&tx)?;
 
         // History table
         tx.execute(
@@ -703,6 +707,7 @@ impl Database {
         Self::ensure_knowledge_schema(&conn)?;
         Self::enforce_knowledge_groups(&conn)?;
         Self::remove_legacy_knowledge_chat(&conn)?;
+        sync::migrate(&mut conn)?;
 
         // Add REGEXP function for search
         conn.create_scalar_function(
@@ -1163,7 +1168,7 @@ impl Database {
             // Delete pruned items
             for pruned in &pruned_items {
                 if let Some(id) = pruned.id {
-                    conn.execute("DELETE FROM history WHERE id = ?", params![id])?;
+                    sync::queue::evict(&conn, id)?;
                 }
             }
 

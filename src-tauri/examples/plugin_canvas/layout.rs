@@ -21,6 +21,17 @@ pub struct Clip {
     pub full_height: i32,
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub fn content_area(
+    frame_height: f64,
+    bottom: f64,
+    content_height: f64,
+    view_height: i32,
+) -> (i32, i32) {
+    let top = (frame_height - bottom - content_height).round() as i32;
+    (top.max(0), view_height.min(content_height.round() as i32))
+}
+
 impl Layout {
     pub fn check(&self, sender: &str, last: u64) -> Result<(), &'static str> {
         if sender != HOST || self.seq <= last || self.slot > 1 {
@@ -66,6 +77,25 @@ mod tests {
             expanded: false,
             hidden: false,
         }
+    }
+
+    #[test]
+    fn second_block_and_expansion_share_the_content_origin() {
+        let slot = Layout { slot: 1, ..at(97) };
+        let (top, height) = content_area(720., 0., 692., 720);
+        assert_eq!(content_area(720., 0., 720., 720), (0, 720));
+        let inline = slot.clip(height).unwrap();
+        assert_eq!((top + inline.y, top + inline.y + inline.height), (125, 445));
+        let expanded = Layout {
+            expanded: true,
+            ..slot
+        }
+        .clip(height)
+        .unwrap();
+        assert_eq!(
+            (top + expanded.y, top + expanded.y + expanded.height),
+            (92, 720)
+        );
     }
 
     #[test]

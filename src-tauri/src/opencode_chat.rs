@@ -462,7 +462,7 @@ pub async fn get_chat_models(
 
 #[tauri::command]
 pub async fn list_chat_sessions(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
 ) -> Result<Vec<Value>, String> {
@@ -477,7 +477,7 @@ pub async fn list_chat_sessions(
 
 #[tauri::command]
 pub async fn get_chat_messages(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -496,7 +496,7 @@ pub async fn get_chat_messages(
 
 #[tauri::command]
 pub fn get_active_chat_turn(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<ChatControl>,
 ) -> Option<ActiveChatTurn> {
     control.live_session(window.label()).map(|(mut turn, _)| {
@@ -507,7 +507,7 @@ pub fn get_active_chat_turn(
 
 #[tauri::command]
 pub async fn get_chat_questions(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<'_, ChatControl>,
     id: String,
 ) -> Result<Vec<ChatQuestion>, String> {
@@ -519,7 +519,7 @@ pub async fn get_chat_questions(
 
 #[tauri::command]
 pub async fn reply_chat_question(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<'_, ChatControl>,
     session_id: String,
     id: String,
@@ -533,7 +533,7 @@ pub async fn reply_chat_question(
 
 #[tauri::command]
 pub async fn get_chat_inbox(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -549,7 +549,7 @@ pub async fn get_chat_inbox(
 
 #[tauri::command]
 pub async fn fork_chat_session(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -563,7 +563,7 @@ pub async fn fork_chat_session(
 
 #[tauri::command]
 pub async fn stage_chat_revert(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -578,7 +578,7 @@ pub async fn stage_chat_revert(
 
 #[tauri::command]
 pub async fn clear_chat_revert(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -592,7 +592,7 @@ pub async fn clear_chat_revert(
 
 #[tauri::command]
 pub async fn pin_chat_session(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -607,7 +607,7 @@ pub async fn pin_chat_session(
 
 #[tauri::command]
 pub async fn archive_chat_session(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -622,7 +622,7 @@ pub async fn archive_chat_session(
 
 #[tauri::command]
 pub async fn enqueue_chat_input(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<'_, ChatControl>,
     id: String,
     text: String,
@@ -641,7 +641,7 @@ pub async fn enqueue_chat_input(
 
 #[tauri::command]
 pub async fn cancel_chat_input(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -660,7 +660,7 @@ pub async fn cancel_chat_input(
 
 #[tauri::command]
 pub async fn delete_chat_session(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -669,12 +669,13 @@ pub async fn delete_chat_session(
     let _store = control.store.lock().await;
     let (_process, api) =
         open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
-    api.delete_session(&id).await
+    api.delete_session(&id).await?;
+    state.db.forget_chat(&id)
 }
 
 #[tauri::command]
 pub async fn rename_chat_session(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     id: String,
@@ -831,7 +832,7 @@ fn dispatch_tool(
 
 #[tauri::command]
 pub fn reply_knowledge_chat_write(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     control: tauri::State<ChatControl>,
     turn: u32,
     id: String,
@@ -847,12 +848,12 @@ pub fn reply_knowledge_chat_write(
     Ok(())
 }
 
-pub fn cancel(window: &tauri::WebviewWindow, control: &ChatControl) {
+pub fn cancel(window: &tauri::Window, control: &ChatControl) {
     control.cancel(Some(window.label()));
 }
 
 pub async fn stream(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     control: tauri::State<'_, ChatControl>,
     request: AgentStreamRequest,
@@ -986,4 +987,29 @@ pub async fn stream(
     }.await;
     drop(guard);
     result
+}
+
+/// Read completed messages through the sidecar API without replaying turns.
+pub(crate) async fn stage_sync_history(
+    state: &AppState,
+    control: &ChatControl,
+) -> Result<(), String> {
+    let _store = control.store.try_lock().map_err(|_| "Chat is busy")?;
+    if control
+        .state
+        .lock()
+        .map_err(|_| "Chat state unavailable")?
+        .is_some()
+    {
+        return Err("Chat is busy".into());
+    }
+    let (_process, api) =
+        open_private_session_store(state.storage_paths.opencode_dir(), None).await?;
+    for session in api.list_sessions().await? {
+        let id = session["id"].as_str().ok_or("Invalid session")?;
+        state
+            .db
+            .stage_chat(&session, &api.list_messages(id).await?)?;
+    }
+    Ok(())
 }

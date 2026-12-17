@@ -1,3 +1,4 @@
+import { SyncedChats } from '@/features/sync/TransferDialogs';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowDown,
@@ -645,6 +646,13 @@ export function ChatPage() {
               >
                 <Search aria-hidden="true" />
               </Button>
+              <SyncedChats
+                busy={busy}
+                resume={(text) => {
+                  startNew();
+                  setDrafts((old) => ({ ...old, '': [old[''], text].filter(Boolean).join('\n\n') }));
+                }}
+              />
               <Button
                 type="button"
                 variant="ghost"

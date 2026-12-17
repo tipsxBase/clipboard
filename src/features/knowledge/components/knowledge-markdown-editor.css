@@ -1,6 +1,8 @@
 .knowledge-markdown-editor {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  container-type: size;
   height: 100%;
   min-height: 0;
   color: var(--foreground);
@@ -14,9 +16,29 @@
   gap: 4px;
 }
 
-.knowledge-markdown-editor > .knowledge-markdown-mode {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border);
+.knowledge-markdown-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.markdown-outline {
+  width: clamp(268px, 28cqi, 340px);
+  border-inline-start: 1px solid var(--border);
+  background: var(--background);
+}
+
+@container (max-width: 720px) {
+  .markdown-outline {
+    width: 100%;
+    grid-column: 1;
+    grid-row: 2;
+    height: min(210px, 34cqh);
+    border-inline-start: none;
+    border-top: 1px solid var(--border);
+  }
 }
 
 .knowledge-markdown-rich-pane,
@@ -178,6 +200,15 @@
 .orca-editor ul[data-type='taskList'] > li {
   display: flex;
   gap: 0.45em;
+}
+.orca-editor ul[data-type='taskList'] > li > label {
+  flex: none;
+  align-self: flex-start;
+}
+.orca-editor ul[data-type='taskList'] > li > div {
+  /* An empty task must still offer a full line for the caret and pointer. */
+  flex: 1;
+  min-width: 0;
 }
 
 .orca-editor blockquote {
@@ -352,25 +383,85 @@
   font-size: 12px;
 }
 
+.orca-document-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .orca-slash-menu {
   position: absolute;
   z-index: 3;
-  display: grid;
-  width: min(220px, calc(100% - 16px));
-  max-height: 220px;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px;
+  border-radius: 10px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 14%);
+  font-size: 14px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
 }
+
+.orca-slash-menu label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.orca-slash-menu input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  outline: none;
+  color: var(--popover-foreground);
+}
+
+.orca-slash-menu label:focus-within {
+  border-color: var(--ring);
+}
+
+.orca-slash-list {
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.orca-slash-group,
+.orca-slash-list [role='status'] {
+  padding: 10px 8px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
 .orca-slash-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
   padding: 5px 8px;
   text-align: start;
-  border-radius: 4px;
+  border-radius: 5px;
+  cursor: pointer;
 }
+
+.orca-slash-menu button span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
 .orca-slash-menu button:hover,
 .orca-slash-menu button[data-orca-menu-active] {
   background: var(--accent);
@@ -396,4 +487,32 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;
+}
+
+.orca-editor p.orca-drawing-anchor {
+  box-shadow: -3px 0 var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+
+.milk-pane:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.knowledge-markdown-mode {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  gap: 0;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.knowledge-markdown-mode button {
+  border-radius: 0;
+  width: 32px;
+  height: 23px;
+}
+.knowledge-markdown-mode button + button {
+  border-inline-start: 1px solid var(--border);
 }

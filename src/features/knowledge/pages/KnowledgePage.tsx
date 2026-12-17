@@ -1,7 +1,6 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useBlocker, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
-import type { WorkspaceOutletContext } from '@/components/root-layout/workspaceContext';
+import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,13 +12,13 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { KnowledgeDetailPanel } from '../components/KnowledgeDetailPanel';
-import { KnowledgeResizeHandle } from '../components/KnowledgeResizeHandle';
+import { WorkspaceSidebar } from '@/components/root-layout/WorkspaceSidebar';
+import { MarkdownDialog } from '@/features/sync/TransferDialogs';
 import { KnowledgeSidebar } from '../components/KnowledgeSidebar';
 import { KnowledgeGroupPicker } from '../components/KnowledgeGroupPicker';
 import { useKnowledge } from '../hooks/useKnowledge';
 import { useKnowledgeDatabaseSearch } from '../hooks/useKnowledgeDatabaseSearch';
 import { useToast } from '@/hooks/useToast';
-import { cn } from '@/lib/utils';
 import { useClipboardToKnowledgeStore } from '@/stores/clipboardToKnowledgeStore';
 import type { KnowledgeBacklink } from '@/types';
 import { parseSourceId } from '@/features/chat/chatSources';
@@ -28,8 +27,6 @@ import { useChatSources } from '@/features/chat/useChatSources';
 const EMPTY_GROUPS: ReadonlySet<number> = new Set();
 
 export function KnowledgePage() {
-  const shell = useOutletContext<WorkspaceOutletContext>();
-  const sidebarCollapsed = shell?.sidebarCollapsed ?? false;
   const { t } = useTranslation();
   const { showToast } = useToast();
   const kb = useKnowledge();
@@ -245,17 +242,19 @@ export function KnowledgePage() {
 
   return (
     <div className="relative flex h-full overflow-hidden bg-[var(--bg-base)]">
-      <aside
-        id="workspace-sidebar"
-        ref={sidebarRef}
-        aria-label={t('knowledge.tabKnowledge')}
-        hidden={sidebarCollapsed}
-        className={cn(
-          'workspace-module-sidebar shrink-0 flex-col overflow-hidden border-r border-border/60',
-          sidebarCollapsed ? 'hidden' : 'flex'
-        )}
-      >
+      <WorkspaceSidebar sidebarRef={sidebarRef} label={t('knowledge.tabKnowledge')}>
         <KnowledgeSidebar
+          actions={
+            <MarkdownDialog
+              article={selectedId}
+              group={selectedGroupId}
+              dirty={isDraftDirty}
+              refresh={() => {
+                void loadGroups();
+                for (const id of expandedGroups) void loadGroupArticles(id, 'refresh');
+              }}
+            />
+          }
           groups={trimmedQuery ? matchedGroups : kb.groups}
           items={visibleItems}
           groupsPage={kb.groupsPage}
@@ -297,12 +296,7 @@ export function KnowledgePage() {
             })
           }
         />
-      </aside>
-
-      {/* Resize handle */}
-      {!sidebarCollapsed && shell?.resizeKnowledgeSidebar && (
-        <KnowledgeResizeHandle onResize={shell.resizeKnowledgeSidebar} />
-      )}
+      </WorkspaceSidebar>
 
       {/* Detail panel */}
       <div className="workspace-content flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-elevated)]">

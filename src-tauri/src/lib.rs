@@ -3,6 +3,7 @@ mod commands;
 mod crypto;
 mod db;
 mod file_manager;
+mod editor_keys;
 mod main_window;
 mod models;
 mod monitor;
@@ -20,6 +21,7 @@ mod screenshot;
 mod scroll_controls;
 mod state;
 mod storage_paths;
+mod sync_commands;
 mod tray;
 mod utils;
 mod window_capture;
@@ -96,6 +98,18 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .manage(plugins::ui::UiHost::new(storage_paths.root(), db.clone()))
+        .register_uri_scheme_protocol("clipoboard", plugins::ui::resource)
+        .on_page_load(|view, payload| {
+            // A full reload loses all JS session handles, including detached tabs.
+            if view.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                #[cfg(target_os = "macos")]
+                let _ = view.run_on_main_thread(|| editor_keys::route_to_editor(false));
+                view.state::<plugins::ui::UiHost>().release(&view.window(), None);
+            }
+        })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_fs::init())
@@ -266,6 +280,7 @@ pub fn run() {
                 rules_engine: rules_engine.clone(),
                 update_info: Arc::new(Mutex::new(None)),
             });
+            sync_commands::install(app.handle());
 
             if let Err(error) =
                 register_screenshot_shortcut(app.handle(), screenshot_shortcut_key.as_str())
@@ -359,7 +374,7 @@ pub fn run() {
                     }
                     "settings" => {
                         show_main_window(app);
-                        if let Some(window) = app.get_webview_window("main") {
+                        if let Some(window) = app.get_window("main") {
                             let _ = window.emit("open-settings", ());
                         }
                     }
@@ -434,9 +449,35 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(plugins::ui::guard(tauri::generate_handler![
+            sync_commands::sync_action,
+            sync_commands::received_chats,
+            sync_commands::markdown_transfer,
             get_history,
+            plugins::local::local_plugins,
+            plugins::standalone::plugin_view_event,
+            plugins::standalone::records::plugin_view_collection,
+            plugins::market::plugin_market,
+            plugins::market::download_text_plugin,
+            plugins::ui::view_package::download_plugin_view,
+            plugins::ui::view_package::import_plugin_package,
+            plugins::ui::view_package::import_plugin_view,
+            plugins::ui::view_package::editor_release,
+            plugins::ui::view_package::rollback_plugin_view,
             plugins::plugin_status,
+            plugins::ui::plugin_contributions,
+            plugins::ui::collection_request,
+            plugins::ui::collection_select,
+            plugins::ui::private_storage,
+            plugins::ui::drawing::drawing_list,
+            plugins::ui::drawing::drawing_open,
+            plugins::ui::drawing::drawing_seed,
+            plugins::ui::drawing::drawing_render,
+            plugins::ui::drawing::drawing_finish,
+            plugins::ui::board_open,
+            plugins::ui::board_layout,
+            plugins::ui::board_flush,
+            plugins::ui::board_close,
             plugins::workspace::workspace_preview,
             plugins::workspace::workspace_confirm,
             plugins::workspace::workspace_cancel,
@@ -450,6 +491,7 @@ pub fn run() {
             create_clipboard_snippet,
             delete_item,
             main_window::main_window_controls_center,
+            editor_keys::markdown_editor_focus,
             toggle_sensitive,
             toggle_pin,
             toggle_snippet,
@@ -549,7 +591,7 @@ pub fn run() {
             opencode_chat::delete_chat_session,
             opencode_chat::rename_chat_session,
             opencode_chat::copy_chat_text,
-        ])
+        ]))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 match window.label() {
@@ -569,6 +611,13 @@ pub fn run() {
                 }
             }
             tauri::WindowEvent::Focused(focused) => {
+                #[cfg(target_os = "macos")]
+                if !focused && window.label() == "main" {
+                    editor_keys::route_to_editor(false);
+                }
+                if *focused && window.label() == "main" {
+                    sync_commands::foreground(window.app_handle());
+                }
                 if matches!(window.label(), "main" | "popup") {
                     log::debug!(target: "clipo_window", "{} focus: {focused}", window.label());
                 }
@@ -581,7 +630,7 @@ pub fn run() {
                     let callback_app = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         if callback_app
-                            .get_webview_window("main")
+                            .get_window("main")
                             .is_some_and(|window| window.is_focused().unwrap_or(false))
                         {
                             prepare_capture_overlays(&callback_app);

@@ -1,5 +1,12 @@
+mod archive;
+mod drawio;
+pub mod local;
+pub mod market;
 mod package;
 pub mod runtime;
+mod signed;
+pub mod standalone;
+pub mod ui;
 pub mod workspace;
 
 use crate::{db::Database, state::AppState};
@@ -12,12 +19,34 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{State, WebviewWindow};
+use tauri::{State, Window};
 
 #[derive(Default)]
-pub struct PluginHost(Mutex<Option<Invocation>>);
+pub struct PluginHost(Mutex<Option<Invocation>>, standalone::Jobs);
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalRequest {
+    id: String,
+    digest: String,
+}
+
+fn resolve(path: &Path, local: Option<&LocalRequest>) -> Result<String, String> {
+    match local {
+        Some(request) => Ok(local::authorized(
+            path.parent().ok_or("storage")?,
+            &request.id,
+            &request.digest,
+        )?),
+        None if package::status(Plugin::Json, path) == Status::Enabled => {
+            Ok(package::JSON_PACKAGE.into())
+        }
+        None => Err("disabled".into()),
+    }
+}
 
 struct Invocation {
+    local: Option<LocalRequest>,
     token: String,
     id: i64,
     source: String,
@@ -39,7 +68,7 @@ impl PluginHost {
     }
 }
 
-fn location(plugin: Plugin, window: &WebviewWindow, state: &AppState) -> Result<PathBuf, String> {
+fn location(plugin: Plugin, window: &Window, state: &AppState) -> Result<PathBuf, String> {
     if window.label() != "main" {
         return Err("denied".into());
     }
@@ -47,12 +76,18 @@ fn location(plugin: Plugin, window: &WebviewWindow, state: &AppState) -> Result<
 }
 
 #[tauri::command]
-pub fn plugin_status(
+pub async fn plugin_status(
+    webview: tauri::Webview,
     plugin: Option<Plugin>,
-    window: WebviewWindow,
-    state: State<AppState>,
+    window: Window,
+    state: State<'_, AppState>,
 ) -> Result<Status, String> {
     let plugin = plugin.unwrap_or(Plugin::Json);
+    if plugin.editor_id().is_some() {
+        return Ok(ui::view_package::editor_release(webview, plugin)
+            .await?
+            .status);
+    }
     Ok(package::status(plugin, &location(plugin, &window, &state)?))
 }
 
@@ -60,7 +95,7 @@ pub fn plugin_status(
 pub fn plugin_change(
     plugin: Option<Plugin>,
     workspace: State<workspace::WorkspaceHost>,
-    window: WebviewWindow,
+    window: Window,
     state: State<AppState>,
     host: State<PluginHost>,
     action: Change,
@@ -68,6 +103,12 @@ pub fn plugin_change(
 ) -> Result<Status, String> {
     let plugin = plugin.unwrap_or(Plugin::Json);
     let path = location(plugin, &window, &state)?;
+    if plugin.editor_id().is_some() {
+        use tauri::Manager;
+        return window
+            .state::<ui::UiHost>()
+            .change(&window, plugin, action, local);
+    }
     if plugin != Plugin::Json {
         return workspace.change(plugin, &path, action, local);
     }
@@ -78,12 +119,13 @@ impl PluginHost {
     fn change(&self, path: &Path, action: Change, local: Option<String>) -> Result<Status, String> {
         let mut active = self.0.lock().map_err(|_| "host")?;
         let status = package::change(Plugin::Json, path, action, local)?;
-        if let Some(call) = active.take() {
+        if let Some(call) = active.take_if(|c| c.local.is_none()) {
             call.stop.store(true, Ordering::Release);
         }
         Ok(status)
     }
 
+    #[cfg(test)]
     fn begin(
         &self,
         path: &Path,
@@ -92,20 +134,33 @@ impl PluginHost {
         text: &str,
         token: String,
     ) -> Result<Arc<AtomicBool>, String> {
+        self.begin_call(path, db, id, text, token, None)
+            .map(|(flag, _)| flag)
+    }
+
+    fn begin_call(
+        &self,
+        path: &Path,
+        db: &Database,
+        id: i64,
+        text: &str,
+        token: String,
+        local: Option<LocalRequest>,
+    ) -> Result<(Arc<AtomicBool>, String), String> {
         if token.is_empty() || token.len() > 64 {
             return Err("token".into());
         }
         let stop = Arc::new(AtomicBool::new(false));
+        let program;
         {
             let mut active = self.0.lock().map_err(|_| "host")?;
-            if package::status(Plugin::Json, path) != Status::Enabled {
-                return Err("disabled".into());
-            }
+            program = resolve(path, local.as_ref())?;
             verify(db, id, text)?;
             if let Some(old) = active.take() {
                 old.stop.store(true, Ordering::Release);
             }
             *active = Some(Invocation {
+                local,
                 token,
                 id,
                 source: text.to_owned(),
@@ -115,7 +170,7 @@ impl PluginHost {
             });
         }
 
-        Ok(stop)
+        Ok((stop, program))
     }
 
     fn finish(
@@ -130,9 +185,7 @@ impl PluginHost {
             .take_if(|c| Arc::ptr_eq(&c.stop, stop))
             .ok_or("cancelled")?;
         let preview = result?;
-        if package::status(Plugin::Json, path) != Status::Enabled {
-            return Err("disabled".into());
-        }
+        resolve(path, call.local.as_ref())?;
         verify(db, call.id, &call.source)?;
         call.preview = Some(preview.clone());
         *active = Some(call);
@@ -149,7 +202,7 @@ impl PluginHost {
         let mut active = self.0.lock().map_err(|_| "host")?;
         let call = active.take_if(|c| c.token == token).ok_or("stale")?;
         if call.started.elapsed() > Duration::from_secs(120)
-            || package::status(Plugin::Json, path) != Status::Enabled
+            || resolve(path, call.local.as_ref()).is_err()
         {
             return Err("stale".into());
         }
@@ -174,7 +227,7 @@ fn verify(db: &Database, id: i64, text: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn plugin_cancel(window: WebviewWindow, host: State<PluginHost>, token: String) {
+pub fn plugin_cancel(window: tauri::Webview, host: State<PluginHost>, token: String) {
     if window.label() == "main" {
         host.cancel(Some(&token));
     }
@@ -182,33 +235,38 @@ pub fn plugin_cancel(window: WebviewWindow, host: State<PluginHost>, token: Stri
 
 #[tauri::command]
 pub async fn plugin_preview(
-    window: WebviewWindow,
+    webview: tauri::Webview,
+    local: Option<LocalRequest>,
     state: State<'_, AppState>,
     host: State<'_, PluginHost>,
     id: i64,
     text: String,
     token: String,
 ) -> Result<String, String> {
-    let path = location(Plugin::Json, &window, &state)?;
-    let stop = host.begin(&path, &state.db, id, &text, token)?;
+    if webview.label() != "main" {
+        return Err("denied".into());
+    }
+    let path = location(Plugin::Json, &webview.window(), &state)?;
+    let (stop, program) = host.begin_call(&path, &state.db, id, &text, token, local)?;
     let flag = stop.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        runtime::run(package::JSON_PACKAGE.into(), text, flag)
-    })
-    .await
-    .unwrap_or_else(|_| Err("worker".into()));
+    let result = tauri::async_runtime::spawn_blocking(move || runtime::run(program, text, flag))
+        .await
+        .unwrap_or_else(|_| Err("worker".into()));
     host.finish(&path, &state.db, &stop, result)
 }
 
 #[tauri::command]
 pub fn plugin_confirm(
-    window: WebviewWindow,
+    webview: tauri::Webview,
     app: tauri::AppHandle,
     state: State<AppState>,
     host: State<PluginHost>,
     token: String,
 ) -> Result<(), String> {
-    let path = location(Plugin::Json, &window, &state)?;
+    if webview.label() != "main" {
+        return Err("denied".into());
+    }
+    let path = location(Plugin::Json, &webview.window(), &state)?;
     let db = state.db.clone();
     host.confirm(&path, &db, &token, |text| {
         crate::commands::set_clipboard_item(app, text, "text".into(), None, None, None, state)
