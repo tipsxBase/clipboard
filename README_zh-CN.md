@@ -1,12 +1,14 @@
-# 剪贴板管理器 (Clipboard Manager)
+# Clipo
 
-一个基于 **Rust (Tauri v2)** 和 **Vue 3** 构建的轻量、安全且现代化的剪贴板管理工具。
+基于 **Rust、Tauri v2 和 React 19** 的桌面剪贴板与知识库应用。
 
-![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Tauri](https://img.shields.io/badge/Tauri-v2-orange.svg)
-![Vue](https://img.shields.io/badge/Vue-3-green.svg)
+![React](https://img.shields.io/badge/React-19-blue.svg)
 
 [🌐 官网与文档](https://tipsxBase.github.io/clipboard/)
+
+[v0.8.0 更新说明](CHANGELOG.md) · [插件开发](website/i18n/zh-CN/docusaurus-plugin-content-docs/current/plugins.mdx)
 
 ## ✨ 功能特性
 
@@ -66,33 +68,19 @@
 
 ### 数据存储
 
-您的剪贴板历史和设置存储在本地：
-
-- **macOS**: `~/.clipboard-manager/`
-- **Windows/Linux**: `~/.clipboard-manager/`
-
-```
-~/.clipboard-manager/
-├── config.json      # 用户设置
-├── history.db       # 加密的剪贴板历史 (AES-GCM)
-├── secret.key       # 加密密钥
-├── images/          # 剪贴板图片历史
-└── captures/        # 保存的截图
-```
-
-> **注意**: 数据库使用 AES-GCM 加密存储，保障数据安全。
+Clipo 默认将数据保存在 `~/.clipo/`。`clipboard.clipdb` 存放应用数据和设置，`secret.key` 用于解密受保护的内容。`images/` 和 `captures/` 保存图片和截图，`plugins/` 存放本地插件。备份时请保护整个目录及密钥。
 
 ## 🛠️ 技术栈
 
 - **后端**: Rust, Tauri v2, SQLite
-- **前端**: Vue 3, TypeScript, Tailwind CSS v4
-- **UI 组件**: Radix Vue, Lucide Icons
+- **前端**: React 19, TypeScript, Tailwind CSS v4
+- **UI 组件**: Radix UI, Lucide Icons
 
 ## 🚀 快速开始
 
 ### 前置要求
 
-- [Node.js](https://nodejs.org/) (v18+)
+- [Node.js](https://nodejs.org/) (24.18)
 - [pnpm](https://pnpm.io/)
 - [Rust](https://www.rust-lang.org/) (最新稳定版)
 
@@ -101,7 +89,7 @@
 1. 克隆仓库:
 
    ```bash
-   git clone https://github.com/yourusername/clipboard.git
+   git clone https://github.com/tipsxBase/clipboard.git
    cd clipboard
    ```
 
@@ -111,7 +99,9 @@
    pnpm install
    ```
 
-3. 运行开发服务器:
+3. 桌面应用可直接构建。用户从插件市场按需安装绘图编辑器。仅运行绘图集成测试时需要按[绘图测试指南](src-tauri/plugin-releases/README.md)准备独立包。
+
+4. 运行开发服务器:
 
    ```bash
    pnpm tauri dev
@@ -129,7 +119,7 @@ pnpm tauri build
 
 ## 📝 许可证
 
-本项目采用 **GNU General Public License v3.0** 许可证。详情请参阅 [LICENSE](LICENSE) 文件。
+本项目采用 **MIT** 许可证。详情请参阅 [LICENSE](LICENSE) 文件。
 
 ## 🤝 贡献
 

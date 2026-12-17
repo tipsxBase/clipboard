@@ -1,10 +1,10 @@
 # Clipo 完整插件系统设计
 
-2026-12-14 · 方案 B 已选定 · 独立运行时和 知识库创建原型已接入，编辑器保留底层适配器 · 第三方包未开放
+2026-12-16 · 方案 B · macOS 开放独立文本包和本地第三方工作区视图，绘图仅接受宿主明确校验的官方版本
 
 [当前开发契约](#当前开发契约) · [产品体验](#产品体验) · [运行架构](#运行架构) · [开发契约](#开发契约) · [数据与权限](#数据与权限) · [工作区和编辑器](#工作区和编辑器) · [交付与验收](#交付与验收)
 
-专项设计：[P3 工作区与 UI 扩展](clipo-plugin-workspace-p3.md)（[P3.0 独立原型](clipo-plugin-workspace-p3.md#p30-原型记录)已实现，未接入正式应用）
+专项设计：[P3 工作区与 UI 扩展](clipo-plugin-workspace-p3.md)（[P3.0 独立原型](clipo-plugin-workspace-p3.md#p30-原型记录)已完成 macOS 基础联调，[P3.1 工作区外壳](clipo-plugin-workspace-p3.md#当前实现)已接入主窗口，P3.2 接入画板，P3.3–P3.4 接入一级导航和集合服务，P3.5 接入独立 Excalidraw，P3.6 接入 Draw.io，P3.7 接入两种编辑器的笔记绘图）
 
 ## 首批迁移记录
 
@@ -21,18 +21,84 @@
 
 ## 当前开发契约
 
-本节说明当前可用的 P0 至 P2 范围。后文描述长期目标，遇到差异以本节和实际代码为准。目前没有插件商店、自定义视图、后台订阅、外部网络接口或公开 npm 包。
+### P4 独立分发
+
+- [开发教程和市场](../website/i18n/zh-CN/docusaurus-plugin-content-docs/current/plugins.mdx)、[SDK 与审核流程](../plugin-sdk/README.md)和[客户端](../src/features/plugins/LocalPlugins.tsx)共用[内置示例](../website/static/plugins/index.json)。用户点击「刷新官方索引」后从[独立市场仓库](https://github.com/tipsxBase/clipo-plugins)读取最新目录。统一目录收录行数统计 1.0.0、 Excalidraw 1.4.1 和 Draw.io 1.1.1。主应用与官网仍需独立发布。
+- [本地宿主](../src-tauri/src/plugins/local.rs)按用途分别接受文本权限 selectedText、临时视图权限 workspace.view 或集合视图权限 workspace.view 和 storage.private。文件位于 `~/.clipo/plugins/<id>/<version>/main.js`。每个 ID 以 current.json 保存 activeVersion、enabled 和 approvedDigest。安装、更新、回退均须重新启用。相同版本拒绝覆盖。卸载移除安装记录和各版本的 main.js。禁止官方前缀、路径穿越和链接目录。启动时只读取清单和摘要。仅 main 视图可使用 local_plugins，单个请求包含可选的 action 对象，返回本地插件列表。plugin_preview 可选传入 local 对象，内含 id 和 digest。宿主在执行、交付、复制前均复核授权和原始记录。
+- macOS 脚本子进程在读入请求前执行[系统沙箱策略](../src-tauri/src/plugins/isolation.rs)，失败直接退出。文件、监听和启动进程拒绝探针已验证。系统沙箱初始化接口有系统升级兼容风险。Windows、Linux 未开放外部文本插件。macOS 主应用的签名、公证和发行包复测见[主应用发布指南](../website/i18n/zh-CN/docusaurus-plugin-content-docs/current/development.md#构建发布)。插件作者无需提供 Apple 证书。
+- [独立绘图包](../src-tauri/src/plugins/view_package.rs)支持 macOS 与 Windows 按需下载和手动导入 `.clpx` 和旧版 `.clipoview`。主应用不包含任何版本的编辑器，启动时不下载。已校验的独立安装可离线使用。具体边界见 [P3 绘图设计](clipo-plugin-workspace-p3.md)。
+- 绘图 SDK、Excalidraw 和 Draw.io 分别独立构建。[发行与验收说明](../src-tauri/plugin-releases/README.md)列出可选测试文件。Cargo 无需准备绘图包。宿主保留固定身份、版本、包与安装记录摘要、CSP 哈希及约 211 KiB 的 Draw.io 静态资源索引。第三方视图使用宿主控件，不能加载 HTML。
+
+#### 插件管理
+
+「已安装」是默认页，按安装状态统一展示内置、文件导入和市场下载的插件。启用与停用的条目均可搜索，未安装的条目不出现。卸载后立即移出列表。按名称和完整标识筛选时，空列表与无匹配结果分别提示。安装、文件导入及官方包缺失修复统一放在「插件市场」。切换页面清空搜索，不触发网络请求。首次主动刷新通过后显示下载操作。重启时会在本地重新验签并恢复列表。
+
+#### CLPX 统一安装包
+
+[SDK 规范](../plugin-sdk/README.md#clpx-local-package-contract)定义标准 ZIP32 / Deflate 格式。根目录使用现有字段的单行 manifest.json，入口为 main.js 或 index.html，视图可含 assets/ 下的具名文件。单个包与解压总量分别限制为 128 MiB，最多 4,096 个普通文件。脚本恢复清单注释后的总量限 256 KiB。官方身份不会因压缩方式变化获得额外权限。
+
+主视图调用 `import_plugin_package`，由宿主打开原生选择器，取消返回 null。成功返回 text、standalone、clipo.canvas 或 clipo.drawio，客户端刷新对应安装状态并进入「已安装」。不接收前端传入的任意文件路径。[读取器](../src-tauri/src/plugins/archive.rs)限制文件、路径和大小，核对目录、CRC 与实际内容，拒绝不支持的清单与双入口。全程不按归档路径解压到磁盘。文本沿用受限 JS 安装，绘图沿用原包校验与停用后切换机制。旧格式入口继续兼容。首批三个包已通过签名索引发布，旧在线目录仅供兼容。
+
+#### 第三方独立工作区视图
+
+macOS 本地导入使用[开发 SDK](../plugin-sdk/README.md#standalone-workspace-views)和[任务清单示例](../plugin-sdk/checklist.ts)。包仅含 manifest.json 和 main.js。`contributes.view.type` 为 `standalone` 时只允许 `workspace.view`，为 `collection` 时按顺序声明 `workspace.view`、`storage.private`。可选 activity 在启用后注册一级菜单，省略则进入「扩展」。沿用四种宿主图标。第三方脚本禁止 clipo.*、HTML、混用文本权限和额外能力。旧 JS 和线上脚本入口只接受 selectedText。市场签名策略和官方绘图安装保持不变。
+
+- [安装记录](../src-tauri/src/plugins/local.rs)沿用 current.json。local_plugins 列表给视图条目返回 contributes。宿主分别核对视图和文本授权。默认停用，更新或切换版本需要重新启用。启用只注册入口，用户打开后才会执行。
+- 仅 main 可调用 [plugin_view_event](../src-tauri/src/plugins/standalone.rs)，请求包含 id、digest 和 event。临时视图首次 state 和 action 为 null，values 为空。后续提交上一轮状态、操作键及当前表单字符串。每次在独立 QuickJS 子进程运行，输出仅为 state 和 blocks。执行前后校验当前包、用途及授权。停用、安装替换、卸载或更新中的旧调用会被取消，重新启用同一摘要也不能接收旧响应。
+- [工作区组件](../src/features/workspace/StandaloneView.tsx)使用宿主渲染标题、纯文本、列表、输入框、按钮和勾选框。Rust 检查结构、大小、交互键和组件类型。最多 128 个组件、16 个输入框，状态限 64 KiB，请求与响应各限 256 KiB。输入在提交前留在表单，失败保留旧结果可重试。无剪贴板、网络或笔记权限。切换模块保留输入，关页销毁临时状态并丢弃迟到响应。独立工具间不共享会话。
+- 集合由[宿主适配器](../src/features/workspace/scriptSession.ts)接入通用侧栏。首次打开空集合自动创建默认记录，否则打开最近修改的记录。仅 main 可调用 [plugin_view_collection](../src-tauri/src/plugins/standalone/records.rs)，提交 `id`、`digest`、`request`。支持 `list`（搜索、排序、分页）、`get`、`create`（初始值限定为字符串 `"null"`）、`rename`、`duplicate`、`delete`，拒绝直接 `update`。已有记录的变更须匹配 revision。
+- 集合调用 `plugin_view_event` 时附带 `record.key`，动作提交还须携带 `record.revision`。客户端 event.state 必须为 null，Rust 从数据库读取状态。脚本只收到当前记录 JSON、动作和表单值。渲染请求不写入，动作返回后复核授权、控件、状态及版本，在事务中保存 state 并给主视图返回最新 record 摘要。失败保留原界面和输入。冲突时重新加载，禁止自动覆盖。
+- 本地集合使用 `local/<id>/<已授权内容摘要>` 命名空间，复用 plugin_private 加密保存名称和内容，每个空间配额 20 MiB。停用、卸载保留记录。相同内容重新安装并授权后可恢复，不同版本隔离。任务清单 1.1.0 只保存添加、勾选和清除后的任务数组，不保存输入框草稿。1.0.0 的临时任务不能跨版本恢复。
+- 运行 `node --test plugin-sdk/workspace.check.mjs`、`node plugin-sdk/build-checklist.mjs` 检查并重建示例。桌面用例见[真实沙箱测试](../src-tauri/tests/plugin_host.rs)和[工作区测试](../src/features/workspace/WorkspacePage.test.tsx)。暂未开放线上投稿、任意第三方页面或其他平台。
+
+**任务清单 1.1.0 桌面验收（2026-12-17）**  macOS 隔离开发版通过两次完整进程重启验证。首次退出前在两张清单中保存三项任务并留下一段未提交输入。重启后打开插件，最近修改的清单优先显示，草稿为空，任务与勾选状态保留。只修改第二张清单并再次退出，重启后该更改仍在，第一张清单未变化。测试使用主窗口自动化和真实沙箱，文件选择器固定指向示例包。未覆盖发行包、原生文件选择器或异常断电。
+
+#### 官方绘图版本切换
+
+`editor_release` 提供当前版本、状态和可回退目标。绘图的 `plugin_status` 使用同一校验。无记录返回 `available`。有效记录指向缺失或损坏的文件时返回 `missing`，不显示已启用入口，不允许访问集合或打开新会话。用户可在「插件市场」点击「刷新官方索引」后下载安装，或点击「导入插件包」。修复时先撤销原授权，避免恢复文件意外复用旧授权。
+
+`import_plugin_view` 接受指定插件的原版或兼容更新。设置页提供本地校验通过、低于当前版本的最高版本作为回退目标，`rollback_plugin_view` 提交前再次校验。无本地旧包可手动导入旧文件。旧版不在线分发。切换有效安装须先停用且无活动视图，成功后重新启用。复用原安装记录的 `package` 和原加密表，不新增版本字段。版本和固定摘要见[宿主发行清单](../src-tauri/src/plugins/package.rs)。
+
+#### 统一签名索引、下载与审核
+
+用户主动刷新时，[宿主](../src-tauri/src/plugins/market.rs)与[官网](../website/src/components/PluginCatalog.tsx)请求同一份 [packages.json](https://raw.githubusercontent.com/tipsxBase/clipo-plugins/main/registry/packages.json)。首批序号 1 包含行数统计 1.0.0、Excalidraw 1.4.1、Draw.io 1.1.1。旧 index.json、views.json 与旧文件仅供旧客户端，验签失败保留原列表，不请求旧源。首用无缓存时保留内置示例。
+
+- [Rust 验签](../src-tauri/src/plugins/signed.rs)和[官网 WebCrypto 验签](../plugin-sdk/signed.ts)分别固定相同的 Ed25519 公钥。按[发布规范](https://github.com/tipsxBase/clipo-plugins/blob/main/CLPX.md)验证 UTF-8 协议标识行、十进制 sequence 和原始 payload 字符串，行间使用 LF，再校验条目。市场签名表示维护者审核，不证明作者身份，也不替用户启用插件。提交源码仍走[投稿流程](https://github.com/tipsxBase/clipo-plugins/blob/main/CONTRIBUTING.md)。
+- 主视图调用 `plugin_market(cached)`。true 仅恢复本地缓存，false 主动刷新，返回条目列表或无缓存。索引限 256 KiB、15 秒。应用资料目录 `plugin-catalog.json` 原子保存最新签名信封及记住下架版本所需的历史信封。拒绝序号倒退、同序号异文、版本回退及同版替换。官网仅在当前页面记忆历史。缓存被删除或整体恢复成历史副本时，无法证明曾看到更高序号。下架会移除可下载项，已安装版本继续由用户管理。
+- 安装时由 macOS 主视图调用 `download_text_plugin(id, version)`，或由 macOS、Windows 主视图调用 `download_plugin_view(plugin, version, progress)`。宿主从已验签条目构造 [view-packages](https://github.com/tipsxBase/clipo-plugins/tree/view-packages) 下的版本化文件名，拒绝重定向与非 200 响应。下载限 240 秒，文本包最多 512 KiB，绘图包最多 128 MiB。两端检查 size 和 sha256。宿主还会验证解压后的清单、权限和 contentSha256，绘图额外核验 scriptHash 和 recordHash。提交时重查当前索引、安装状态和活动会话，冲突则终止。
+- 绘图版本目录保存 `release.json` 签名凭据。原四版仍可凭宿主校验值离线导入。后续版本可通过同一官方身份、原权限及兼容资源结构的签名条目获得信任，离线重开须通过凭据和完整文件复核。手动导入这些新版本时须已有匹配的签名索引。变更接口、权限、资源布局或公钥仍须审定和升级宿主。独立文本包仅支持 selectedText。安装、更新、修复和回退均需重新启用。
+- 在 src-tauri 目录运行 `cargo test --locked --lib signed_market_end_to_end -- --ignored` 匿名复核公开包并在临时资料目录测试安装和回退。前置条件见[发行指南](../src-tauri/plugin-releases/README.md)。
+
+### P0 到 P3 的随包契约
+
+以下旧入口继续工作。后文未列入当前实现的部分为长期设计。
 
 ### 开发与打包
 
 - [预览版 TypeScript API](../src/features/plugins/textApi.ts) 定义同步转换函数 TextTransform、静态清单 TextPluginManifest 和打包函数 packageTextPlugin。输入为单条文本或日期，输出必须是原始字符串。入口为独立的 JS 函数表达式，不能依赖外部模块或闭包。异步返回值与对象会被拒绝。
 - [JSON Format 源文件](../src-tauri/src/plugins/json-format.js) 是可从本地安装的完整样例。首行是双斜杠、一个空格和单行 JSON。清单依次包含 id、name、version、apiVersion 和 permissions。JSON Format 分别为 clipo.json-format、JSON Format、1.0.0、1 和只含 selectedText 的数组。正文使用 LF 换行，保留文件末尾换行。
-- 调用 packageTextPlugin(manifest, expression) 可生成单文件内容。参见[字节一致性测试](../src/features/plugins/textCommands.test.ts)。宿主对照应用内嵌字节进行校验，修改代码、清单、换行或 BOM 都会导致拒绝。自行编写的转换可在开发者自己的测试中验证，不能在应用中安装。清单匹配或计算摘要本身不授予信任。
-- [安装记录](../src-tauri/src/plugins/package.rs) 位于 StoragePaths 根目录下的 json-format.plugin.json 和 daily.plugin.json。旧 selection.plugin.json 保留在磁盘上，当前宿主不读取或执行。临时文件写完并同步后原子落盘。默认停用，启用后记录 enabled 及 approvedDigest（包的 SHA-256）。停用清除授权，卸载移除记录。启动时重新验证包和摘要，错误摘要视为停用，未知或损坏的包标为失效。拒绝覆盖已安装的包。
+- 调用 packageTextPlugin(manifest, expression) 可生成单文件内容。参见[字节一致性测试](../src/features/plugins/textCommands.test.ts)。宿主对照应用内嵌字节进行校验，修改代码、清单、换行或 BOM 都会导致拒绝。新的非官方文本包使用上面的 P4 独立入口。清单匹配或计算摘要本身不授予信任。
+- [安装记录](../src-tauri/src/plugins/package.rs) 位于 StoragePaths 根目录下的 json-format.plugin.json、daily.plugin.json、canvas.plugin.json 和 drawio.plugin.json。旧 selection.plugin.json 保留在磁盘上，当前宿主不读取或执行。临时文件写完并同步后原子落盘。默认停用。设置页统一使用「安装」「启用」「停用」「卸载」，权限范围在各插件说明中展示。点击「启用」即授权，创建每日笔记仍须逐次确认。启用后记录 enabled 及 approvedDigest（包的 SHA-256）。停用清除授权，卸载移除记录。启动时重新验证包和摘要，错误摘要视为停用，未知或损坏的包标为失效。拒绝覆盖已安装的包。
+
+[Draw.io](clipo-plugin-workspace-p3.md#p36-drawio) 使用 clipo.drawio 1.1.0 或 1.1.1，声明 workspace.view、storage.private 和 editor.drawing。其清单、页面和固定发行包摘要一并参与授权，插件标识仅在创建会话时由主视图选择。其后宿主按会话解析存储空间。
+
+集合视图的列表由宿主渲染为独立侧栏，与知识库共用折叠按钮、拖动分隔线和宽度偏好。插件子视图仅占右侧内容区。普通独立视图不显示集合侧栏。
+
+[画板](../src-tauri/plugin-releases/README.md)使用相同清单字段，首行是 HTML 注释。clipo.canvas 1.4.0 和 1.4.1 通过 contributes 声明 Excalidraw 活动和 collection 视图，权限为 workspace.view、storage.private 和 editor.drawing，安装仅接受与宿主锁定内容完全匹配的官方包，授权绑定页面模板与完整资源页的 SHA-256 摘要。前端通过可信适配器注册视图，工作区不接收剪贴板或笔记正文。详见[集合接口](clipo-plugin-workspace-p3.md#一级导航和集合服务)。
 
 ### 受限扩展与阶段归属
 
-P2 交付创建提案机制和编辑器选区适配器。每日笔记归入 P3，当前开发版保留已有的分组菜单原型，待 P3.4 接入统一菜单注册与回收。
+P3.7 的[笔记绘图接口](../src-tauri/src/plugins/ui/drawing.rs)仅开放给上述两个官方编辑器，版本切换后须重新启用授权。
+
+| 调用方 | 命令 | 返回与限制 |
+| --- | --- | --- |
+| 主视图 | `drawing_list(plugin)` | 已授权集合的画稿摘要，供用户选取副本 |
+| 主视图 | `drawing_open(id, source)` | new 指定插件，copy 指定插件和 key，image 指定本地图片 src。宿主从图片恢复插件身份，返回命名空间 |
+| 绘图子视图 | `drawing_seed()` | 仅当前场景或空值，不能读取工作区私有数据 |
+| 绘图子视图 | `drawing_render(nonce, scene, preview)` | 仅匹配本会话待处理的一次请求，失败传空值 |
+| 主视图 | `drawing_finish(id)` | 限时 15 秒等待回执，校验后复核授权并写新 PNG，返回路径。宿主校验目标后只改草稿 |
+
+P2 交付创建提案机制和编辑器选区适配器。每日笔记归入 P3，当前开发版保留已有的分组菜单原型，待统一菜单注册与回收接入。
 
 | 包与入口 | 授权 | 传入 JS | 宿主行为 |
 | --- | --- | --- | --- |
@@ -48,15 +114,23 @@ JSON Format 和每日笔记使用同一安装流程和各自独立的启用与�
 
 ### 主窗口与宿主
 
-[命令实现](../src-tauri/src/plugins/mod.rs)只接受 main 窗口。以下均为应用内部 Tauri 命令，插件无法直接调用。
+[宿主命令](../src-tauri/src/plugins/mod.rs)由主视图调用。下表只有 private_storage 允许已授权的画板子视图调用，该命令拒绝宿主视图。
 
 | 命令 | 输入 | 结果与约束 |
 | --- | --- | --- |
-| plugin_status | plugin 可选，默认 json，支持 daily | available、disabled、enabled、invalid 四种状态 |
+| plugin_status | plugin 可选，默认 json，支持 daily 和 canvas | available、disabled、enabled、invalid 四种状态 |
 | plugin_change | plugin、action 和可选的 local 文件内容 | install、enable、disable、uninstall 成功后返回状态，撤销旧会话 |
 | plugin_preview | id、text、token | 分发前核对普通文本与数据库内容，只给 JS 传文本。返回前复核，结果按纯文本渲染 |
 | plugin_cancel | token | 取消匹配的调用，关闭主窗口时也清理会话 |
 | plugin_confirm | token | 再次校验原记录、启用状态与有效期，消费一次后走宿主复制命令。拒绝前端自行指定结果 |
+| plugin_contributions | plugin | 已授权且本地文件校验通过的官方视图声明 |
+| collection_request | id、request | 主视图向当前集合会话请求列表、单条、创建、更新、复制、改名或删除 |
+| collection_select | id、key | 先保存再打开，null 恢复最近记录或空白编辑器 |
+| private_storage | request 包含 op 和对应字段，限定已授权的当前画板子视图 | latest 取最近键、list 取摘要、get 取内容、put 和 delete 校验版本，参见[私有存储](clipo-plugin-workspace-p3.md#多画稿与私有存储) |
+| board_open | id、plugin（canvas 或 drawio） | 仅主视图，每个编辑器最多一个会话，分别校验授权后等待就绪 |
+| board_layout | id、sequence、bounds | 仅处理更新的序号，空矩形参数 null 隐藏视图 |
+| board_flush | id | 请求画板提交当前场景，以本次随机标识匹配响应。失败或超时保留标签 |
+| board_close | id | 作废指定实例并回收原生视图 |
 | workspace_preview | request、target（daily 的分组 ID 和名称） | 仅返回令牌、可选标题及预览正文 |
 | workspace_cancel | request | 取消匹配请求，丢弃迟到结果 |
 | workspace_confirm | token | 只接受有效令牌。创建返回笔记 ID |
@@ -73,7 +147,7 @@ JSON Format 和每日笔记使用同一安装流程和各自独立的启用与�
 | [真实子进程](../src-tauri/tests/plugin_host.rs) | src-tauri 下运行 cargo test --test plugin_host | macOS 通过，覆盖大整数和重复键、无原生绑定、资源上限、异常退出、超时及恢复 |
 | [菜单与管理](../src/features/plugins/PluginFlow.test.tsx) | 根目录运行 pnpm exec vitest run src/features/plugins | jsdom 与模拟 Tauri 接口通过，含严格模式和撤权 |
 | macOS 桌面联调 | 临时 Tauri 调试构建、独立数据库、停用后台采集 | 实际预览、取消、系统复制和粘贴保留 9007199254740993。验证停用、重启、包变更失效、独立授权、每日创建、保留旧草稿、双模式替换、撤销及保存后的 SQLite 正文 |
-| 桌面发行验收 | Windows、Linux 原生运行上述测试，在各平台安装发行包复查进程启动、权限与回收 | Windows、Linux、签名发行包、系统沙箱待验收，继续拒绝第三方包 |
+| 桌面发行验收 | Windows、Linux 原生运行上述测试，在各平台安装发行包复查进程启动、权限与回收 | Windows 和 Linux 的系统隔离待验收，独立文本包仅在 macOS 开放 |
 
 ## 产品体验
 
@@ -130,7 +204,7 @@ JSON Format 和每日笔记使用同一安装流程和各自独立的启用与�
 [当前窗口能力](../src-tauri/capabilities/default.json)涉及剪贴板、文件和系统操作，[应用配置](../src-tauri/tauri.conf.json)中 CSP 为 null。主窗口禁止动态导入插件、执行插件字符串或挂载第三方 React 组件。浏览器 Worker 也不作为第三方代码的权限边界。
 
 - 辅助进程只装载宿主传入且已校验的包字节。无 Node、DOM、Tauri、通用模块加载器、原生模块、任意文件或网络 API。不继承密钥、数据库句柄和多余文件描述符。引擎限制堆、栈和执行时间，父进程独立监控并可强制结束。
-- 进程隔离主要解决崩溃和卡死。第三方安装开放前，分别验证 macOS、Windows、Linux 下的系统级文件、网络、进程限制及签名打包。无法满足隔离要求的平台仅允许运行随应用校验的官方包，明确提示原因，不回退到主窗口执行。
+- 进程隔离主要解决崩溃和卡死。第三方安装开放前，分别验证 macOS、Windows、Linux 下的系统级文件、网络与进程限制。无法满足隔离要求的平台仅允许运行随应用校验的官方包，明确提示原因，不回退到主窗口执行。
 - Rust 校验调用来源窗口、会话、参数和授权。主窗口重载从 Rust 获取注册表快照及序号，发现序号缺口重新拉取。React 重挂载不得重复启动实例。隐藏主窗口取消交互租约，保持宿主草稿，首期无后台插件任务。
 
 ### 模块归属建议
@@ -276,7 +350,7 @@ P3 采用 QuickJS、隔离 WebView 和统一 Plugin SDK。菜单、工具栏、�
 
 ### 编辑器扩展
 
-P3 同时支持文档内交互和独立视图。首个复杂编辑器样例为 [Excalidraw 正文内绘图](clipo-plugin-workspace-p3.md#正文内交互)。静态时由宿主显示标准 Markdown 图片，激活后在原位加载隔离画布。用户可展开到标签页并返回。源码模式保留图片链接。
+P3 同时支持文档内交互和独立视图。首个复杂编辑器样例为 [Excalidraw 正文内绘图](clipo-plugin-workspace-p3.md#正文内交互)。静态时由宿主显示标准 Markdown 图片，激活后在正文下方加载非模态隔离画布。用户可继续编辑正文、展开或收起画布。源码模式保留图片链接。
 
 [附件与保存](clipo-plugin-workspace-p3.md#附件与保存)采用单次授权、不可变附件和按引用替换。完成绘图只修改草稿中的目标图片，保存笔记后持久化。停用插件仍可看图。现有纯文本适配器不负责图片、空段落插入或结构化块编辑。
 
@@ -298,7 +372,7 @@ P3 同时支持文档内交互和独立视图。首个复杂编辑器样例为 [
 | P2 知识库和编辑 | 创建提案、选区适配器、宿主审批、事务防重 | 并发确认只创建一次，切换分组或编辑后旧结果失效，两种编辑模式可撤销并通过源码保真测试 |
 | [P3 工作区与 UI 扩展](clipo-plugin-workspace-p3.md#交付与验收) | 工作区外壳、隔离 WebView、统一 SDK、交互图片块、受管附件、每日笔记、分组查询、事件与私有存储 | 每日笔记随启停注册和移除分组菜单。看板、图谱和 Excalidraw 通过验收。原位编辑、跨标签返回、撤销和停用后阅读分别验证。跨组无越权，停用无残留，恢复不丢草稿 |
 | P4 开发工具 | 脚手架、调试、开发教程、兼容性套件 | 独立开发者可用公开 SDK 重建示范插件 |
-| P5 生态开放 | 市场、签名、分发、更新与撤回 | 完成来源验证、撤回和升级回退演练 |
+| P5 生态开放 | 扩大受审分发范围 | 复用 P4 签名目录，新增身份和权限须重新评审 |
 
 ### 测试与观测
 
@@ -312,3 +386,13 @@ P3 同时支持文档内交互和独立视图。首个复杂编辑器样例为 [
 P2 已批准 knowledge.proposeCreate 与 editor.replaceSelection 两个权限值。已批准并使用 rquickjs、sha2、内部进程参数、上述清单字段和启用及授权记录。未增加外部辅助程序打包项或可调资源设置。后续新增项目配置仍需逐项批准。现有 Tauri 窗口权限不能直接充当每个插件的数据授权。
 
 用户操作见[中文指南](../website/i18n/zh-CN/docusaurus-plugin-content-docs/current/user-guide.md)及[英文指南](../website/docs/user-guide.md)。
+
+## P4 本地验收记录
+
+2026-12-16 在 macOS 开发构建中完成独立文本包、离线市场和同构建绘图包验证。维护者可用以下命令复查。
+
+- 在仓库根目录运行 `node --test plugin-sdk/*.check.mjs`、`pnpm exec vitest run src/features/plugins src/features/workspace` 和 `pnpm build`。在 website 下运行 `pnpm build`。对照两种语言的下载文件和客户端原始脚本摘要。
+- 在 src-tauri 下运行 `cargo test --lib plugins::`、`cargo test --test plugin_host -- --test-threads=1`、`cargo test --test plugin_isolation` 和 `cargo run --example workspace_board`。在允许初始化系统沙箱的独立测试环境中运行。并发测试中子进程与编辑器均出现过超时，最终构建首次串行执行行数统计也出现过一次超时。原参数复跑通过，根因未确认。
+- 2026-12-16 按需安装验收已替代早期随包回退测试。无编辑器仓库和绘图包的源码副本可离线构建，复用已有编译依赖及 OpenCode 缓存。macOS 真实下载后验证安装和升级，独立 WebView 用相同摘要的包验证五次启动、回退、缺包拒绝及 3 条加密记录。设置按钮与选择器使用模拟 IPC。Windows 实机及 Windows、Linux 外部文本插件隔离仍待验证。
+
+- 2026-12-16 签名索引序号 1 和三个 CLPX 已发布。Rust 验证线上下载及临时安装，官网共享模块在 Node 中复核所有包。临时密钥和模拟后续版验证同权限包可通过、脚本和记录摘要不符时拒绝。未用正式密钥签署测试版本。官网与主应用仅完成本地构建。

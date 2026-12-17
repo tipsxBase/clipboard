@@ -1,12 +1,14 @@
-# Clipboard Manager
+# Clipo
 
-A lightweight, secure, and modern clipboard manager built with **Rust (Tauri v2)** and **Vue 3**.
+A desktop clipboard and knowledge base built with **Rust, Tauri v2 and React 19**.
 
-![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Tauri](https://img.shields.io/badge/Tauri-v2-orange.svg)
-![Vue](https://img.shields.io/badge/Vue-3-green.svg)
+![React](https://img.shields.io/badge/React-19-blue.svg)
 
 [🌐 Website & Documentation](https://tipsxBase.github.io/clipboard/)
+
+[v0.8.0 release notes](CHANGELOG.md#english) · [Plugin development](website/docs/plugins.mdx)
 
 ## ✨ Features
 
@@ -66,33 +68,19 @@ When using a hosted model, messages and tool results needed for the conversation
 
 ### Data Storage
 
-Your clipboard history and settings are stored locally in:
-
-- **macOS**: `~/.clipboard-manager/`
-- **Windows/Linux**: `~/.clipboard-manager/` (or standard AppData location)
-
-```
-~/.clipboard-manager/
-├── config.json      # User settings
-├── history.db       # Encrypted clipboard history (AES-GCM)
-├── secret.key       # Encryption key
-├── images/          # Clipboard image history
-└── captures/        # Saved screenshots
-```
-
-> **Note**: The database is encrypted using AES-GCM for security.
+Clipo stores data in `~/.clipo/` by default. `clipboard.clipdb` holds application data and settings. `secret.key` is required to decrypt protected values. Images and screenshots are in `images/` and `captures/`. Local plugins use `plugins/`. Protect the entire directory and its key when backing up.
 
 ## 🛠️ Tech Stack
 
 - **Backend**: Rust, Tauri v2, SQLite
-- **Frontend**: Vue 3, TypeScript, Tailwind CSS v4
-- **UI Components**: Radix Vue, Lucide Icons
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4
+- **UI Components**: Radix UI, Lucide Icons
 
 ## 🚀 Getting Started
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18+)
+- [Node.js](https://nodejs.org/) (24.18)
 - [pnpm](https://pnpm.io/)
 - [Rust](https://www.rust-lang.org/) (latest stable)
 
@@ -101,7 +89,7 @@ Your clipboard history and settings are stored locally in:
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/yourusername/clipboard.git
+   git clone https://github.com/tipsxBase/clipboard.git
    cd clipboard
    ```
 
@@ -111,7 +99,9 @@ Your clipboard history and settings are stored locally in:
    pnpm install
    ```
 
-3. Run the development server:
+3. Build the desktop app without either drawing package. Users can install editors from the catalog. Only editor integration tests need the [optional release fixtures](src-tauri/plugin-releases/README.md).
+
+4. Run the development server:
    ```bash
    pnpm tauri dev
    ```
@@ -128,7 +118,7 @@ The executable will be located in `src-tauri/target/release/bundle/`.
 
 ## 📝 License
 
-This project is licensed under the **GNU General Public License v3.0**. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the **MIT**. See the [LICENSE](LICENSE) file for details.
 
 ## 🤝 Contributing
 

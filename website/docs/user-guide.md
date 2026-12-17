@@ -27,19 +27,106 @@ In the list or preview, open Quick Actions to copy text in uppercase or lowercas
 
 Create, edit, or delete collections from the clipboard sidebar. These actions open compact dialogs that fit within the window.
 
+### Data sync
+
+In **Settings → Data sync**, choose an existing HTTPS WebDAV directory, an S3-compatible HTTPS endpoint with a bucket and prefix (path-style addressing), or a dedicated local folder outside the app data directory. A blank S3 prefix uses `Clipo/`. For a local folder, use your own file sync tool on each device. Writing to the folder cannot confirm delivery to another device.
+
+1. Turn on **Data sync** to begin setup. Pick a **Local folder** to check it automatically. If you type the path or use WebDAV or S3, select **Next**. This check does not write files or verify the encryption password.
+2. **First device** — use an empty destination. Set and confirm an encryption password to protect your sync files, even in a local folder. Keep it safe. Clipo cannot recover it.
+3. **Other devices** — wait until the files arrive and Clipo detects existing sync data. Enter the same encryption password. If asked to set a new password, go back and check the location and file transfer first.
+4. Review the content, then select **Start sync** to merge and upload existing items in scope. Check the method, local path (if applicable), content and last result in settings. Select **Sync now** or leave Clipo running for periodic checks.
+
+Clipo saves connection credentials, the encryption key and selected scope in the system credential store for automatic restore. It does not save the encryption password. If upgrading from session-only sync, connect to your existing data once.
+
+Clipo uses macOS Keychain, Windows Credential Manager or a Linux Secret Service provider. If access is denied when saving, only the current session can sync. If startup restore fails, unlock the system credential store, check that the folder is mounted, and select **Retry restore**. Clipo will not create a replacement repository. A changed repository manifest blocks transfers.
+
+Turn off sync to disable automatic restore and remove this device's saved sync credential. This preserves your local data and the encrypted repository. If the OS denies removal, automatic restore stays disabled. Check the **Clipo.sync.v1** entry in the system credential manager. To change scope or credentials, turn sync off and rejoin.
+
+Knowledge groups, articles, links, collections, snippets and their supported images are included. Ordinary text and image history and OpenCode conversations are separate opt-ins. Marked sensitive records are excluded, but copied secrets can be unmarked. Review your data before enabling history. Received items do not replace your system clipboard. Manual deletions can propagate. Local capacity eviction does not publish a deletion.
+
+In Chat, **Synced chats** shows completed text from other devices. Continue by reviewing the transcript in a new draft before sending. Tool calls, approvals, credentials and live execution state are excluded. Concurrent article edits retain a copy marked `(conflict)`. Review both versions before removing either.
+
+Missing batches and images can delay sync. Let replication finish and retry. For authentication errors check both the storage credentials and encryption password. Stop if the manifest changes unexpectedly. Use a dedicated repository with conditional writes. Each encrypted object or batch is limited to 64 MiB. Historical encrypted batches are retained, so storage usage grows. A deletion is not a secure purge of older batches.
+
+### Switch Markdown editors
+
+The three buttons at the top right of a knowledge note are **MilkO Markdown**, **Source** and **Rich Editor**. Switching passes the current draft to the next editor. Use Save or Cmd/Ctrl+S to save the note. Cursor position and undo history are local to each editor instance.
+
+- **MilkO Markdown** (pen nib) edits rendered Markdown, including tables, tasks, math, highlighted code and Mermaid. Drag a paragraph or heading by its left handle. Cmd/Ctrl+Z undoes the move in one step and Cmd/Ctrl+Shift+Z redoes it. When moving a heading would merge adjacent paragraphs or pull text into a list, MilkO can insert a blank line to keep them separate. Use Cmd/Ctrl+Alt+7 for an ordered list, Cmd/Ctrl+Alt+8 for a bullet list and Cmd/Ctrl+Alt+0 to turn a heading into a paragraph. On macOS, MilkO handles ⌘A, ⌘Z and ⇧⌘Z while writing. Formatting commands such as outdenting a list item and turning it into a heading can be undone separately. Shift+Enter inside a heading may change its Markdown syntax and add blank lines to keep neighboring paragraphs separate. After selecting all and deleting, undo before switching modes to restore the draft. Use Cmd/Ctrl+F to find and replace and Cmd/Ctrl+Shift+O to toggle the left outline. Options and Shortcuts open in standard Clipo dialogs. The default Clipo theme follows the app appearance. Options lets you choose the appearance, editor theme and Mermaid theme, font size and writing width for the current note session. Harper proofing is disabled.
+- **Source** (angle brackets) uses Monaco for raw Markdown and large documents. It has no outline.
+- **Rich Editor** (pencil) uses Tiptap. Use this mode for slash commands, image paste, knowledge links and drawing plugins. Notes open here when supported and fall back to Source otherwise.
+
+MilkO tries to preserve untouched source formatting. When a merge cannot be verified, saving pauses. You can still switch modes using the last verified body. Before saving, inspect and adopt the recovery draft or keep the current body and discard the draft. Adopting the recovery draft replaces the current body, including later edits. Resolve the candidate before closing the window. It is held in memory only.
+
+### Markdown outline
+
+In a knowledge note, select **Outline** in the rich text toolbar. The outline starts closed and opens to the right of your text, or below it in narrow windows.
+
+- Select a heading to jump to it. The current section is highlighted as you scroll. Use the arrow beside a heading to collapse or expand its children.
+- Choose H1 through H6 to set the maximum depth. H2 shows the first two levels and H6 shows all headings.
+- Select × or **Outline** to close the panel. Source mode hides the panel and its button. Returning to rich text restores the outline state for the current note. These controls leave the Markdown unchanged.
+
+### Markdown import and export
+
+On macOS and Windows, use the transfer icon beside knowledge groups. Preview a UTF-8 Markdown file or directory, then confirm the import. Folder names become groups. Supported relative PNG, JPEG, GIF and WebP images inside the document directory are embedded. Missing or external references are left in place with warnings. Imported articles participate in enabled sync.
+
+Save your draft before exporting an article or group. Choose a separate output directory. Export writes **plaintext** Markdown and an adjacent assets folder. Existing names are skipped unless you choose to keep both. These actions work without a sync repository.
+
+Automated checks use temporary folders, synthetic conversations and local WebDAV/S3 test servers. Compatibility with individual hosted providers and live OpenCode sessions still needs desktop verification.
+
+### Plugin catalog
+
+**Settings → Plugins** opens **Installed**, including disabled plugins. Go to **Plugin catalog** to install, import or repair plugins. Install Excalidraw or Draw.io separately. On macOS or Windows, open **Settings → Plugins → Plugin catalog**, click **Refresh official catalog**, select **Download and install** and enable the editor. You can also import a .clpx or legacy .clipoview file. It works offline afterwards. If you only used the bundled editor, download and enable it again. Saved drawings are retained. See [installation, updates and local rollback](./plugins.mdx#official-drawing-packages) for file import. Clipo verifies the catalog signature on manual refresh and checks the downloaded `.clpx` before installation. Startup rechecks the cached catalog locally. A failed refresh preserves the previous list.
+
+On macOS development builds, use **Import plugin package** to install local workspace views. Enable and open them from the left rail or **Extensions**. Temporary views reset on close. Collection views with private storage can manage multiple records. For example, **任务清单** 1.1.0 saves added tasks, check marks and removals. Unsubmitted input stays in memory. Disabling or uninstalling keeps saved lists. Reinstall the same content and enable it to restore access. Versions have separate data.
+
+On macOS, install a text plugin from the catalog or select **Import plugin package** and choose a .clpx or legacy JS file. Enable it, choose its quick action on a non-sensitive text entry and confirm the preview to copy. Updates and rollbacks need new approval. Uninstalling a text plugin removes all installed versions. See the [plugin catalog and developer guide](./plugins.mdx).
+
 ### Format JSON with a plugin
 
-1. Open **Settings → Plugins** and install **JSON Format**. Installation leaves it disabled. Choose **Allow selected text and enable**. Changes take effect immediately and persist across restarts.
+1. Open **Settings → Plugins → Plugin catalog** and install **JSON Format**. Installation leaves it disabled. Select **Enable** to grant the access described on the plugin card. Changes take effect immediately and persist across restarts.
 2. In the clipboard list or preview, open **Quick Actions → Format JSON · Clipo** on a saved text entry. Sensitive items, files and images are excluded. The plugin receives only the selected text.
 3. Check the preview and choose **Copy result** within two minutes of starting the action. Cancel to leave the clipboard untouched. Copying leaves the original record unchanged. If the source changed or was removed, reopen the action on the current entry.
 
 The plugin accepts valid JSON up to 256 KiB of UTF-8 input and returns up to 512 KiB. Large integers and duplicate keys are preserved. If the preview fails, check the syntax, size and nesting. Disable or uninstall in **Settings → Plugins** to revoke access and discard pending results.
 
-**Install local file** currently accepts only an exact copy of the bundled JSON Format file. Third-party JavaScript is not supported. If the package becomes invalid after an update, uninstall it and reinstall the bundled version, then authorize it again.
+**Install local file** currently accepts only an exact copy of the bundled JSON Format file. If the package becomes invalid after an update, uninstall it and reinstall the bundled version, then authorize it again.
+
+### Excalidraw
+
+In **Settings → Plugins → Plugin catalog**, install **Excalidraw** and choose **Enable**. Select **Excalidraw** in the left navigation. The entry disappears when disabled. Plugins without a dedicated activity still open under **Extensions**.
+
+Version 1.3 opens drawings from 1.1 and 1.2 as editable freehand strokes. Opening alone keeps the original data. The first saved edit converts the drawing to an Excalidraw scene that older versions cannot read. Duplicate an old drawing before editing to keep an original. Scratchpad 1.0 only held drawings in memory.
+
+- The drawing list occupies its own sidebar. Use the window toolbar to collapse or reopen it without closing the editor. Drag the divider to resize it. Knowledge and Excalidraw share the saved width.
+- Use **New** to name a drawing. The list shows 25 items per page. Search titles or sort by most recently saved, oldest first or title.
+- Select a row to edit it. Hover or focus a row to rename, duplicate or delete it. Deleting a drawing requires confirmation. Back and forward revisit drawings. A failed save prevents switching.
+- Use the offline editor for shapes, text, arrows and freehand drawing. Edits save automatically after a short pause. A check mark to the right of the title indicates a saved drawing. Reopening Excalidraw restores the most recently saved item.
+- Retry a failed save or reduce the drawing size. If a newer version exists, save a copy. **Discard unsaved changes** requires confirmation and reloads local data.
+
+Titles and scenes are encrypted locally and retained when disabled or uninstalled. The title and drawing together can use up to 2 MiB per drawing and 20 MiB in total. Workspace drawings stay local. You can insert a copy into a note.
+
+### Draw.io
+
+In **Settings → Plugins → Plugin catalog**, install **Draw.io**, then select **Enable**. Open **Draw.io** from the left navigation and choose **New**. Enter a name and use the offline editor to draw a flowchart or architecture diagram.
+
+- Search or sort the diagram list. Hover or focus a row to rename, duplicate or delete it. The sidebar shares its width with Knowledge and Excalidraw.
+- Finish editing a label and wait for the check mark beside the title before quitting or disabling the plugin. Reopen Draw.io to resume the most recently saved diagram.
+- Editable XML is encrypted locally in a separate collection. The title and XML together can use up to 2 MiB per diagram and 20 MiB in total for Draw.io. Disabling or uninstalling keeps saved diagrams.
+- Workspace diagrams stay local. Direct management of external .drawio files is unavailable. Draw.io and Excalidraw have separate grants. If an update invalidates an existing editor package, uninstall and reinstall that plugin, then enable it again. Its saved drawings remain on the device.
+
+### Draw in a note
+
+1. In **Settings → Plugins → Plugin catalog**, install and enable Excalidraw or Draw.io independently. If an older package is invalid, uninstall it, then reinstall and enable it.
+2. In the formatted note editor, place the cursor in an empty top-level paragraph. Open **…** in the toolbar. Under **Insert**, select **Excalidraw** or **Draw.io**, then start a new drawing or insert a copy of a workspace drawing. Only enabled plugins appear. Changes to either copy stay independent.
+3. The canvas docks below the text. You can scroll and type, use menus, or resize the window while drawing. Collapse and resume the canvas without losing your work. Choose Done to update the draft, then save the note. Cancel and confirm to discard only the drawing edits. Leaving the note prompts you about unsaved changes. Finish or cancel before switching to source mode.
+4. Double-click a drawing in its own paragraph or select it and press Enter. Completing an edit replaces only that occurrence and supports undo. Source mode shows a Markdown image link. The preview remains visible when the plugin is disabled.
+
+**Before sharing**, remember that the PNG attachment contains unencrypted editable scene data. Exporting or syncing the original image carries that data with it. Ordinary images, remote images and PNGs stripped of scene metadata cannot be edited. The scene limit is 2 MiB and the finished PNG limit is 10 MiB.
 
 ### Daily notes
 
-Install **Daily Notes** under **Settings → Plugins**, then grant permission to enable it. Local installation accepts only an exact copy of the bundled file.
+Install **Daily Notes** under **Settings → Plugins → Plugin catalog**, then select **Enable**. Local installation accepts only an exact copy of the bundled file.
 
 **Daily Notes** receives only the local calendar date. In Knowledge, open a group's **…** menu and choose **Create daily note**. Review the group, date and Markdown heading. Confirm to create or cancel without writing. If another draft has unsaved changes, it stays open. Otherwise the new note opens. A separate request on the same day can create another note with the same title.
 
@@ -48,6 +135,8 @@ Each proposal expires after two minutes. Reopen the action if the target changed
 ### Knowledge and chat
 
 **Knowledge** supports Markdown articles. Paste Markdown into layout mode to render it, or switch to Monaco source mode to edit the Markdown directly. You can generate an article summary using the configured AI model.
+
+In layout mode, type `/` at the start of a paragraph or after a space. Search by typing after the slash or in the menu. Use ↑/↓ and Enter to choose a command, or Esc to dismiss the menu. Use `/toggle1` through `/toggle5` for collapsible headings. Press Enter in the heading to edit its body. Backspace or Delete in an empty heading removes the fold and keeps its contents.
 
 Use the knowledge sidebar to create, edit, or delete groups. The dialogs fit within the window, and deletion requires an empty group.
 
@@ -160,6 +249,7 @@ There is a search box at the top of the panel. After opening the panel, type key
 
 - Supports fuzzy search.
 - Search scope includes text content and source application name.
+- In the Clipboard workspace, open **Search options** next to the search field to toggle **Match case** or **Regular expression**.
 
 ## Data Management
 

@@ -1,0 +1,78 @@
+# Plugin catalog
+
+import PluginCatalog from '@site/src/components/PluginCatalog';
+
+**Settings → Plugins** opens **Installed**. Search all enabled and disabled plugins by name or ID. Open **Plugin catalog** to install, import or repair a plugin. Click **Refresh official catalog** to check for downloads. Drawing editors support macOS and Windows. Independent text plugins and third-party workspace views require macOS and can also be installed using **Import plugin package**. Installs and updates start disabled.
+
+On first use you see bundled examples. Refresh manually to load the [signed catalog](https://raw.githubusercontent.com/tipsxBase/clipo-plugins/main/registry/packages.json). Once **Verified catalog** appears, choose Line Count, Excalidraw or Draw.io. Both clients check the size and SHA-256 of each `.clpx` download. The app also verifies the installed content and permissions. A signature records market review. You still decide whether to enable a plugin.
+
+Clipo verifies the cached catalog again on startup. This page keeps verified results only while open and requires browser support for Ed25519. If refresh fails, the previous list remains available and no unsigned online catalog is requested. Withdrawal leaves installed copies in place.
+
+<PluginCatalog />
+
+## Local plugin packages
+
+Choose **Settings → Plugins → Plugin catalog → Import plugin package**. Select a `.clpx` file. Clipo detects the plugin type. Review permissions and enable it under **Installed**. No manual extraction is required. Save drawings and disable the editor before switching versions.
+
+A `.clpx` file is a ZIP archive using Deflate. It contains `manifest.json` and either `main.js` for a text plugin or a third-party workspace view or `index.html` for an official editor, with optional files under `assets/`. Inspect the directory with `unzip -l example.line-count.clpx`. Use the SDK to build packages. Renaming a file does not convert it.
+
+The first three published packages can be imported offline. Legacy `.js` and `.clipoview` imports remain available. For a future official editor beyond the versions built into the verifier, refresh the catalog on the target device before importing the matching package. Installed editors work offline. Only reviewed official editors are supported.
+
+**行数统计** counts lines in a single non-sensitive clipboard entry. Choose it under Quick Actions, then inspect the count before copying. Empty text has zero lines. A trailing newline starts an empty line.
+
+## Develop a standalone workspace view
+
+The macOS development build can import third-party views locally. The checklist sample is opt-in and is absent from the online catalog. Use Node.js 24 in the matching source tree’s `plugin-sdk` directory. Only run trusted development sources.
+
+```sh
+node --test workspace.check.mjs
+node build-checklist.mjs
+unzip -t example.checklist.clpx
+```
+
+1. In **Settings → Plugins → Plugin catalog → Import plugin package**, choose `example.checklist.clpx`. Review the workspace and private storage permissions for **任务清单 1.1.0** under **Installed** and enable it. Updates need fresh approval. Temporary tasks from 1.0.0 cannot be migrated.
+2. Open **任务清单** in the left rail. Clipo creates a default list on first use. Enter a task and press Return, check a box or clear completed items. Each successful action saves automatically. Check the status beside the list name. Unsubmitted input stays in memory.
+3. Search, create, rename, duplicate or delete lists in the sidebar. Reopening loads the most recently modified list. Retry a failed save. If a revision conflicts, reload before repeating your action.
+
+List names and contents are encrypted locally and scoped to the plugin ID and approved content digest. Disabling or uninstalling keeps records. Reinstall the same content and enable it to recover them. Versions have separate records. Rolling back and enabling the previous version restores access to its data.
+
+Copy `checklist.ts` and its build script. Replace the ID, title and handler. Use the types in `workspace.ts` and `packWorkspace(manifest, handler)` in `workspace.mjs`. Increment the version before updating. Omit `contributes.activity` to appear under **Extensions**.
+
+- Set `contributes.view.type` to `standalone` with only `workspace.view` for temporary state that ends when the view closes.
+- For `collection` declare `workspace.view` then `storage.private`. Clipo manages the collection and sends only the current record’s JSON state. On render, `action` is null and `values` is empty. New records start with null `state`. Buttons and checkboxes send their key and current form values. Return `state` and `blocks`. Only successful actions save `state`. Keep drafts in fields. State is limited to 64 KiB per record with a shared 20 MiB quota per scope.
+
+Each call runs in a fresh sandbox. Keep runtime logic inside the handler. The host renders validated headings, text, fields, buttons, checkboxes and lists. Plugins cannot directly access the network, files, clipboard, knowledge base or native views. Catalog submissions below are limited to text plugins.
+
+## Develop a text plugin
+
+1. Copy the [plugin-sdk directory](https://github.com/tipsxBase/clipboard/tree/main/plugin-sdk) from the matching source release. Use Node.js 24. No package installation is needed.
+2. In that directory run `node --test example.check.mjs` and `node build.mjs`. This produces `example.line-count.clpx` plus `example.line-count.js` for source review and legacy clients. Only run these scripts on your own development sources.
+3. Edit the manifest and transform in `example.ts`. Give your plugin a distinct lowercase dotted ID and adjust the tests. Each segment starts with a letter and contains lowercase ASCII letters, digits or hyphens. The prefix `clipo.` is reserved. Use a three-part numeric version without leading zeros.
+4. Rebuild, import and enable. Test using synthetic text in Quick Actions. Increase the version before reimporting. Switch versions under **Installed**. Updates and rollbacks require fresh approval. Uninstall removes all installed text versions.
+
+The legacy JS file contains a single-line JSON comment and a standalone JavaScript function. Use UTF-8 without a BOM. The SDK builds this shape automatically.
+
+```js
+// {"id":"example.line-count","name":"行数统计","version":"1.0.0","apiVersion":1,"permissions":["selectedText"]}
+(text) => String(text === '' ? 0 : text.split(/\r\n?|\n/).length)
+```
+
+Only synchronous string results are supported. No imports, closures over module variables, file access, network or direct clipboard writes. The package and input are each limited to 256 KiB. Output is limited to 512 KiB. The host checks the approval digest and original entry before copying. A preview expires after two minutes.
+
+## Submit for review
+
+Read the [submission guide](https://github.com/tipsxBase/clipo-plugins/blob/main/CONTRIBUTING.md). Fork the market repository, place the manifest and standalone JS file in `plugins/<id>/`, then run `node --test scripts/*.check.mjs` and `node scripts/generate.mjs`. Only submit the plugin directory. Include source, license, permissions, tests and changes in your [pull request](https://github.com/tipsxBase/clipo-plugins/compare). Maintainers review submissions before generating and publishing the catalog. A publisher namespace alone cannot prove ownership. Maintainers package reviewed sources, check public downloads and follow the [signing procedure](https://github.com/tipsxBase/clipo-plugins/blob/main/CLPX.md).
+
+## Official drawing packages
+
+Clipo ships without Excalidraw or Draw.io. Install either editor on demand. Installed editors work offline. Starting Clipo does not download them.
+
+1. On macOS or Windows, open **Settings → Plugins → Plugin catalog** and click **Refresh official catalog**.
+2. Choose Excalidraw 1.4.1 or Draw.io 1.1.1 and click **Download and install**. Review the verified version and permissions, then click **Enable**. To update an older standalone editor, save your drawings, disable it, choose **Download update** and enable it again.
+3. For offline installation of the initial releases, download the verified file on a connected device. On the target device, choose **Plugin catalog → Import plugin package**.
+
+**Upgrading Clipo** — Existing verified standalone installations continue to work. If you used only the bundled editor or the file is missing or damaged, Clipo shows **Package required**. Download or import the editor and enable it again. Your saved drawings stay on the device.
+
+**Rollback** — Disable the editor. **Roll back to** appears only when a verified earlier package is available locally. You can also import an existing official Excalidraw 1.4.0 or Draw.io 1.1.0 file. Enable the editor again. The catalog does not distribute these older versions. Rollback keeps saved edits. A failed download leaves the selected version unchanged.
+
+Official [packages and notices](https://github.com/tipsxBase/clipo-plugins/tree/view-packages) are maintained separately. The submission process above accepts single-file text plugins. See the [development guide](./development.md).
