@@ -2,6 +2,7 @@ import {
   getExtensionField,
   getSchema,
   Extension,
+  Mark,
   Node,
   type Extensions,
   type JSONContent,
@@ -15,6 +16,7 @@ import { Plugin } from '@tiptap/pm/state';
 import type { NodeViewConstructor } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import { Marked, type marked, type Token, type TokensList } from 'marked';
+import { namedAnchor } from '../documentAnchors';
 import { resolveImageSource } from '../markdownMedia';
 import { blockBytesPreserved, readBlockSource, reconcileBlockSource } from './upstream/blockSource';
 import { toLf } from './upstream/sourceReconcile';
@@ -48,11 +50,13 @@ function createMarked(validateTokens?: (tokens: TokensList) => void): typeof mar
 
     lex(source: string): TokensList {
       const tokens = super.lex(source);
-      // MilkO represents an empty paragraph with a standalone, attribute-free
-      // break. Convert only that marker before the raw HTML guard runs.
+      // Admit only standalone markers. Never render the original HTML.
       for (const [index, token] of tokens.entries()) {
         if (token.type === 'html' && /^<br\s*\/?>$/i.test(token.raw.trim())) {
           tokens[index] = { type: 'paragraph', raw: token.raw, text: '', tokens: [] };
+        } else if (token.type === 'paragraph' || token.type === 'html') {
+          const target = namedAnchor(token.raw);
+          if (target) tokens[index] = { type: 'markdownAnchor', raw: token.raw, text: target };
         }
       }
       // Validate the exact tokens Tiptap will consume, without a separate lexer pass.
@@ -63,6 +67,20 @@ function createMarked(validateTokens?: (tokens: TokensList) => void): typeof mar
   instance.Lexer = ScopedLexer as typeof Lexer;
   return instance as unknown as typeof marked;
 }
+
+const MarkdownAnchor = Node.create({
+  name: 'markdownAnchor',
+  group: 'block',
+  atom: true,
+  selectable: false,
+  addAttributes: () => ({ target: { default: '' } }),
+  renderHTML: ({ node }) => [
+    'div',
+    { 'data-markdown-anchor': node.attrs.target, 'aria-hidden': 'true' },
+  ],
+  parseMarkdown: (token, helpers) => helpers.createNode('markdownAnchor', { target: token.text }),
+  renderMarkdown: (node) => `<a id="${node.attrs?.target}"></a>`,
+});
 
 const WikiLink = Node.create({
   name: 'wikiLink',
@@ -174,6 +192,10 @@ const TableAlignment = Extension.create({
 const MarkdownStarter = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((extension) => {
+      if (extension.name === 'code' && extension instanceof Mark) {
+        // Permit **text `code` text** while keeping other mark exclusions.
+        return extension.extend({ excludes: 'code italic strike underline link' });
+      }
       if (!(extension instanceof Node)) return extension;
       if (extension.name === 'orderedList') {
         return guardListTokenizer(extension, /^[^\S\n]*\d+\.[^\S\n]+/, boundOrderedListSource);
@@ -285,6 +307,7 @@ export function createMarkdownExtensions(
     guardListTokenizer(TaskList, /^\s*[-+*][^\S\n]+\[[ xX]\][^\S\n]+/),
     TaskItem.configure({ nested: true }),
     WikiLink,
+    MarkdownAnchor,
     ...detailsExtensions,
   ];
   return includeMarkdown
@@ -327,7 +350,9 @@ export function createMarkdownCodec(): MarkdownCodec {
   }
 
   function parse(source: string) {
-    if (source.length > 50_000 || source.includes('\0')) throw new Error('超出富文本实验范围。');
+    if (source.includes('\0')) {
+      throw new Error('正文含有空字符（NUL），请在源码模式检查并处理后再切换到富文本。');
+    }
     if (source.includes('\r') && /[\r\n]/.test(source.replace(/\r\n/g, ''))) {
       throw new Error('该文档使用混合换行，请在源码模式编辑。');
     }
@@ -386,7 +411,7 @@ export function createMarkdownCodec(): MarkdownCodec {
         };
       }
       // React may evaluate the initializer twice in development. Reuse the exact same snapshot.
-      if (source.length <= 50_000) lastAdmission = { source, result };
+      lastAdmission = { source, result };
       return result;
     },
     untouchedBlocksPreserved(original, candidate) {

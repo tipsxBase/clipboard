@@ -1,6 +1,6 @@
-import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
-import { TextSelection } from '@milkdown/kit/prose/state';
-import type { EditorView } from '@milkdown/kit/prose/view';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 
 // In-document heading links, `[Usage](#usage)`, as GitHub renders them in a README. GitHub derives
 // the fragment from the heading text (lowercase, punctuation dropped, spaces to hyphens, later
@@ -91,24 +91,50 @@ export function resolveHeadingAnchor(
   return undefined;
 }
 
-/**
- * Moves the caret to the heading a `#fragment` link points at and scrolls it into view. A
- * selection-only transaction: the document is untouched, so nothing travels back to the IDE.
- */
+/** Only accept an empty, standalone marker. Never mount an author-provided DOM id. */
+export function namedAnchor(raw: string): string | undefined {
+  return /^<a[ \t]+(?:id|name)=(["'])([\p{L}\p{M}\p{N}_.:-]+)\1[ \t]*><\/a>$/iu.exec(
+    raw.trim()
+  )?.[2];
+}
+
+function anchorId(node: ProseMirrorNode): string | undefined {
+  if (node.type.name === 'markdownAnchor') return node.attrs.target;
+  // MilkO preserves the opening and closing tags as two inline HTML nodes.
+  if (
+    node.type.name === 'paragraph' &&
+    node.childCount === 2 &&
+    node.child(0).type.name === 'html' &&
+    node.child(1).type.name === 'html'
+  ) {
+    return namedAnchor(node.child(0).attrs.value + node.child(1).attrs.value);
+  }
+}
+
+function explicitTarget(doc: ProseMirrorNode, fragment: string): number | undefined {
+  let pos = 0;
+  for (let index = 0; index < doc.childCount; index++) {
+    const node = doc.child(index);
+    if (anchorId(node) === fragment) {
+      // Land on the block after the marker, or the marker itself at EOF.
+      return index + 1 < doc.childCount ? pos + node.nodeSize : pos;
+    }
+    pos += node.nodeSize;
+  }
+  return undefined;
+}
+
+/** Navigate without changing the document or adding a history entry. */
 export function navigateToHeadingAnchor(view: EditorView, href: string): boolean {
-  const anchor = resolveHeadingAnchor(view.state.doc, href);
-  if (!anchor) {
-    return false;
-  }
+  const fragment = anchorFragment(href);
+  if (fragment === undefined) return false;
   const { doc, tr } = view.state;
-  const position = Math.min(anchor.pos + 1, doc.content.size);
+  const pos = explicitTarget(doc, fragment) ?? resolveHeadingAnchor(doc, href)?.pos;
+  if (pos === undefined) return false;
+  const position = Math.min(pos + 1, doc.content.size);
   view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(position), 1)));
-  // Like the outline: block-start alignment puts the heading at the top of the viewport rather
-  // than wherever tr.scrollIntoView() would leave the caret.
-  const dom = view.nodeDOM(anchor.pos);
-  if (dom instanceof HTMLElement) {
-    dom.scrollIntoView?.({ block: 'start' });
-  }
+  const dom = view.nodeDOM(pos);
+  if (dom instanceof HTMLElement) dom.scrollIntoView?.({ block: 'start' });
   view.focus();
   return true;
 }

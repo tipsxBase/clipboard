@@ -223,15 +223,30 @@ export function installOutline(host: OutlineHost): Outline {
     signal: events.signal,
   });
 
-  document.body.append(button, rail);
+  const header = document.querySelector<HTMLElement>('.app-header');
+  (header ?? document.body).prepend(button);
+  document.body.append(rail);
+  // The tool buttons can wrap in narrow panes. Keep heading jumps and the
+  // outline below the actual header, including after a resize.
+  const updateHeight = () => {
+    if (header) {
+      document.documentElement.style.setProperty(
+        '--milko-header-height',
+        `${header.getBoundingClientRect().height}px`
+      );
+    }
+  };
+  const observer = header ? new ResizeObserver(updateHeight) : null;
+  if (header) {
+    updateHeight();
+    observer?.observe(header);
+  }
 
   const style = document.createElement('style');
   style.textContent = `
     .milko-outline-toggle {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      z-index: 120;
+      flex: none;
+      margin: 0;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -252,14 +267,14 @@ export function installOutline(host: OutlineHost): Outline {
 
     .milko-outline {
       position: fixed;
-      top: 0;
+      top: var(--milko-header-height, 0px);
       bottom: 0;
       left: 0;
       z-index: 100;
       width: 232px;
       box-sizing: border-box;
       overflow-y: auto;
-      padding: 50px 10px 16px;
+      padding: 10px 10px 16px;
       border-right: 1px solid var(--border);
       background: var(--background);
       color: var(--foreground);
@@ -324,6 +339,8 @@ export function installOutline(host: OutlineHost): Outline {
     dispose() {
       disposed = true;
       events.abort();
+      observer?.disconnect();
+      document.documentElement.style.removeProperty('--milko-header-height');
       button.remove();
       rail.remove();
       style.remove();

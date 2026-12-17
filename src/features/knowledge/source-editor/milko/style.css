@@ -1,4 +1,5 @@
 :root {
+  scroll-padding-top: var(--milko-header-height, 0px);
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background: var(--background, #fff);
@@ -8,15 +9,19 @@ body {
   margin: 0;
 }
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  background: var(--background, #fff);
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 12px 24px;
+  gap: 12px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--border, #8884);
   font-size: 13px;
 }
 .app-header strong {
+  white-space: nowrap;
   letter-spacing: -0.02em;
 }
 .app-header strong span {
@@ -99,6 +104,16 @@ summary {
     padding: 24px 28px 90px;
   }
 }
+.milkdown .milkdown-code-block .cm-activeLine,
+.milkdown .milkdown-code-block .cm-activeLineGutter {
+  background-color: color-mix(in srgb, var(--crepe-color-on-surface) 6%, transparent);
+}
+.milkdown .milkdown-code-block .cm-gutters {
+  color: var(--crepe-color-on-surface-variant);
+}
+.milkdown .milkdown-code-block .cm-activeLineGutter {
+  color: var(--crepe-color-on-surface);
+}
 .milko-mermaid-preview {
   padding: 16px 8px;
   overflow-x: auto;
@@ -114,13 +129,11 @@ summary {
   white-space: pre-wrap;
   padding: 16px;
 }
-.app-header {
-  padding-left: 52px;
-}
 .header-tools {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 5px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -157,11 +170,4 @@ summary {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 5px;
-}
-.app-header {
-  padding-block: 7px;
-  padding-right: 12px;
-}
-.header-tools {
-  gap: 5px;
 }

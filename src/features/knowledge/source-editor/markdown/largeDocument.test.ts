@@ -2,10 +2,43 @@ import { OrderedList, TaskList } from '@tiptap/extension-list';
 import { Lexer, Tokenizer } from 'marked';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMarkdownCodec } from './createMarkdownExtensions';
+import { enterRichMode, openMarkdownDraft } from './draftMode';
 import { commitRichDraft } from './markdownCommit';
 import * as blockSource from './upstream/blockSource';
 
 afterEach(() => vi.restoreAllMocks());
+
+it('opens, edits and reopens long notes without normalizing untouched Markdown', () => {
+  const codec = createMarkdownCodec();
+  const body = Array.from({ length: 240 }, (_, i) => i + '正文内容。'.repeat(90)).join('\r\n\r\n');
+  const source = '#  长文\r\n\r\n_原样保留_\r\n\r\n' + body + '\r\n\r\n末段\r\n';
+  const session = openMarkdownDraft(source, codec);
+  if (session.mode !== 'rich') throw new Error(session.reason);
+  const edited = session.canonical.replace('末段', '新末段');
+  const saved = commitRichDraft(source, session.canonical, edited, codec);
+  if (saved.status !== 'committable') throw new Error(saved.status);
+  expect(saved.markdown).toBe(source.replace('末段', '新末段'));
+  expect(codec.roundTrip(saved.markdown)).toBe(edited);
+});
+
+it('defers very large notes until an explicit switch without blocking save validation', () => {
+  const codec = createMarkdownCodec();
+  const admit = vi.spyOn(codec, 'admit');
+  const markdown = '正文。'.repeat(170_000);
+  expect(openMarkdownDraft(markdown, codec)).toMatchObject({ mode: 'source', markdown });
+  expect(admit).not.toHaveBeenCalled();
+  expect(enterRichMode(markdown, codec).mode).toBe('rich');
+  expect(codec.roundTrip(markdown)).toBe(markdown);
+});
+
+it('identifies NUL in the source fallback and keeps the complete draft', () => {
+  const markdown = '前文\0后文';
+  expect(enterRichMode(markdown, createMarkdownCodec())).toMatchObject({
+    mode: 'source',
+    markdown,
+    reason: expect.stringContaining('NUL'),
+  });
+});
 
 it('uses one lexer pass for a noncanonical note, even when React repeats admission', () => {
   const lex = vi.spyOn(Lexer.prototype, 'lex');

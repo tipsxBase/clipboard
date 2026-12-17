@@ -11,7 +11,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Button } from '@/components/ui/button';
 import type { KnowledgeItem } from '@/types';
 import { createMarkdownCodec } from '../source-editor/markdown/createMarkdownExtensions';
-import { enterRichMode, type RichSession } from '../source-editor/markdown/draftMode';
+import {
+  enterRichMode,
+  openMarkdownDraft,
+  type RichSession,
+} from '../source-editor/markdown/draftMode';
 import type { RichSnapshotReader } from '../source-editor/markdown/draftSnapshot';
 import {
   readKnowledgeMarkdown,
@@ -59,7 +63,7 @@ export function KnowledgeMarkdownEditor({
   const recovery = useRef<BlockedKnowledgeSave | null>(null);
   const [dirty, onDirtyChange] = useState(false);
   const [codec] = useState(createMarkdownCodec);
-  const [initial] = useState(() => enterRichMode(initialMarkdown, codec));
+  const [initial] = useState(() => openMarkdownDraft(initialMarkdown, codec));
   const session = useRef<RichSession | null>(initial.mode === 'rich' ? initial : null);
   const loadedRichSource = useRef(initial.mode === 'rich' ? initial.original : null);
   const richGetter = useRef<RichSnapshotReader | null>(null);
@@ -360,7 +364,7 @@ export function KnowledgeMarkdownEditor({
               modeControls={richVisible ? modeControls : undefined}
               onChange={onRichChange}
               onDrawingChange={setDrawing}
-              onPasteNotice={setNotice}
+              onNotice={setNotice}
               onOpenWikiLink={openWikiLink}
               registerFlush={registerRich}
             />
@@ -373,6 +377,7 @@ export function KnowledgeMarkdownEditor({
               markdown={pane.markdown}
               editable={editable}
               preferences={preferences}
+              onLinkError={setNotice}
               save={onSaveShortcut}
               register={(value) => {
                 milk.current = value;

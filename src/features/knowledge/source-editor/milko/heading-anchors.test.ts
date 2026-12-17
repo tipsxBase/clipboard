@@ -11,7 +11,7 @@ import {
   navigateToHeadingAnchor,
   resolveHeadingAnchor,
   slugifyHeading,
-} from './heading-anchors';
+} from '../documentAnchors';
 
 describe('heading slugs', () => {
   it.each([
@@ -122,5 +122,10 @@ describe('heading anchors in a document', () => {
     const before = view.state.selection;
     expect(navigateToHeadingAnchor(view, '#nowhere')).toBe(false);
     expect(view.state.selection.eq(before)).toBe(true);
+  });
+  it('prefers an explicit anchor over a heading with the same slug', () => {
+    setMarkdown('# Mini\n\n<a id="mini"></a>\n\n## 上篇');
+    expect(navigateToHeadingAnchor(view, '#mini')).toBe(true);
+    expect(view.state.selection.from).toBe(headingPos('上篇') + 1);
   });
 });

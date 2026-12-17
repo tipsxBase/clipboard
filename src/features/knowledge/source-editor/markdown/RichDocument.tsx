@@ -5,6 +5,8 @@ import { NodeSelection } from '@tiptap/pm/state';
 import { Slice } from '@tiptap/pm/model';
 import type { EditorProps } from '@tiptap/pm/view';
 import { isInTable, selectionCell } from '@tiptap/pm/tables';
+import { navigateToHeadingAnchor } from '../documentAnchors';
+import { bindEditorLinks } from '../editorLinks';
 import DOMPurify from 'dompurify';
 import { Button } from '@/components/ui/button';
 import { createMarkdownExtensions, type MarkdownCodec } from './createMarkdownExtensions';
@@ -73,7 +75,7 @@ interface Props {
   modeControls?: ReactNode;
   onDrawingChange?: (active: boolean) => void;
   onChange?: () => void;
-  onPasteNotice?: (notice?: string) => void;
+  onNotice?: (notice?: string) => void;
   onOpenWikiLink: (target: string) => void;
   registerSelection?: (capture: CaptureSelection | null) => void;
   registerFlush: (getSnapshot: RichSnapshotReader | null) => void;
@@ -86,7 +88,7 @@ export function RichDocument({
   modeControls,
   onDrawingChange,
   onChange,
-  onPasteNotice,
+  onNotice,
   onOpenWikiLink,
   registerSelection,
   registerFlush,
@@ -99,7 +101,7 @@ export function RichDocument({
   const [media, setMedia] = useState<{ kind: MediaKind; target: MediaTarget } | null>(null);
   const [toolbarReady, setToolbarReady] = useState(false);
   const [extensions] = useState(() => createMarkdownExtensions(true, codeBlockNodeView));
-  const { handleImagePaste, pending: pastePending } = useClipboardImagePaste(onPasteNotice);
+  const { handleImagePaste, pending: pastePending } = useClipboardImagePaste(onNotice);
 
   // All node views here are native DOM views. Mount the initial ProseMirror view into
   // its final host instead of moving it and rebuilding node views for React portals.
@@ -240,7 +242,10 @@ export function RichDocument({
     },
     onSelectionUpdate: ({ editor }) => syncMenu(editor),
     onBlur: ({ event }) => {
-      if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.clipo-slash-menu'))
+      if (
+        event.relatedTarget instanceof Element &&
+        event.relatedTarget.closest('.clipo-slash-menu')
+      )
         return;
       closeMenu();
     },
@@ -248,7 +253,15 @@ export function RichDocument({
 
   useEffect(() => {
     editor?.setEditable(editable, false);
-  }, [editor, editable]);
+    if (!editor || !viewportRef.current?.parentElement) return;
+    return bindEditorLinks(
+      editor.view.dom,
+      viewportRef.current.parentElement,
+      () => editor.isEditable,
+      (message) => onNotice?.(message),
+      (href) => navigateToHeadingAnchor(editor.view, href)
+    );
+  }, [editor, editable, onNotice]);
 
   useEffect(() => {
     if (!editor) return;

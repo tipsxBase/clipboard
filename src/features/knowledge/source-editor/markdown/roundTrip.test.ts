@@ -5,6 +5,36 @@ import { commitRichDraft } from './markdownCommit';
 const table = '| 名称 | 内容 |\n| --- | --- |\n| A | a\\|b |';
 
 describe('Clipo Markdown through the editing schema', () => {
+  it('keeps named anchors and bold inline code intact across an unrelated edit', () => {
+    const codec = createMarkdownCodec();
+    const source = [
+      '[阅读路线](#mini)',
+      '<a id="mini"></a>',
+      '## 上篇',
+      '**在 `Effect.map` 中使用 `Effect<A>`。**',
+      '末段',
+    ].join('\r\n\r\n');
+    const result = codec.admit(source);
+    if (result.status !== 'rich') throw new Error(result.reason);
+    expect(codec.parse(result.canonical).eq(codec.parse(source))).toBe(true);
+    expect(
+      commitRichDraft(source, result.canonical, result.canonical.replace('末段', '修改'), codec)
+    ).toEqual({ status: 'committable', markdown: source.replace('末段', '修改') });
+  });
+
+  it('keeps both marks on a codespan within strong text', () => {
+    const codec = createMarkdownCodec();
+    const source = '**前 `Effect.Effect<void, never, Scope.Scope>` 后**';
+    const marks = codec.parse(source).firstChild!.child(1).marks;
+    expect(marks.map((mark) => mark.type.name)).toEqual(['bold', 'code']);
+    expect(codec.roundTrip(source)).toBe(source);
+  });
+
+  it.each(['<a id="x" onclick="alert(1)"></a>', '<a id="x">正文</a>', '<a href="x"></a>'])(
+    'rejects HTML beyond an empty named anchor: %s',
+    (source) => expect(createMarkdownCodec().admit(source).status).toBe('source')
+  );
+
   it.each([0, 1, 2])('retains final separators when editing identical paragraph %s', (index) => {
     const codec = createMarkdownCodec();
     const original = '鲸😀\n\n鲸😀\n\n鲸😀\n';

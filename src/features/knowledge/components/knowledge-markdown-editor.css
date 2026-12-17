@@ -494,6 +494,30 @@
   background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
+.milk-pane {
+  position: relative;
+}
+
+.editor-link-hint {
+  position: absolute;
+  z-index: 10;
+  bottom: 8px;
+  left: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 5px 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  font-size: 12px;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+}
+
 .milk-pane:not([hidden]) {
   display: flex;
   flex: 1;

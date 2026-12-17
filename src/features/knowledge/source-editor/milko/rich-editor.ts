@@ -25,7 +25,7 @@ import { createMermaidPreview } from './mermaid-preview';
 import { search } from 'prosemirror-search';
 import { installFindBar } from './findbar';
 import { installOutline } from './outline';
-import { navigateToHeadingAnchor } from './heading-anchors';
+import { navigateToHeadingAnchor } from '../documentAnchors';
 import { applyAppearance, type Preferences } from './preferences';
 import { installCodeBlockIntegration } from './code-block';
 import { createHtmlPreviewPlugin } from './html-preview';
@@ -128,7 +128,6 @@ export async function mountEditor(
     featureConfigs: {
       [CrepeFeature.Placeholder]: { text: '输入 Markdown…', mode: 'block' },
       [CrepeFeature.CodeMirror]: {
-        theme: appearance === 'dark' ? oneDark : [],
         extensions: [
           CodeMirrorView.editable.compute(
             [CodeMirrorState.readOnly],
@@ -147,6 +146,9 @@ export async function mountEditor(
       },
     },
   });
+  // Crepe deep-fills an empty theme array with One Dark. Set the theme after
+  // its feature configuration, before any code block views are mounted.
+  crepe.editor.config(setCodeMirrorTheme(appearance === 'dark' ? oneDark : []));
   // The initial view and lazy node views must start read-only, before the first paint.
   crepe.setReadonly(readOnly);
   const codeBlocks = installCodeBlockIntegration(crepe.editor, diagrams, options.notice);

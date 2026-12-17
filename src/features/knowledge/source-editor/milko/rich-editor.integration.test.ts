@@ -111,6 +111,19 @@ async function copyButton(root: HTMLElement) {
 }
 
 describe('production MilkO with real Crepe controls', () => {
+  it('uses the current appearance for code blocks on first render and theme changes', async () => {
+    const { root } = await open('```ts\nconst n = 1\n```');
+    await copyButton(root);
+    const cm = CodeMirrorView.findFromDOM(root.querySelector('.cm-content')!)!;
+    const isDark = () => cm.state.facet(CodeMirrorView.darkTheme);
+    expect(isDark()).toBe(false);
+    for (const appearance of ['dark', 'light'] as const) {
+      editor!.configure({ ...DEFAULT_PREFERENCES, appearance });
+      await vi.waitFor(() => expect(isDark()).toBe(appearance === 'dark'));
+    }
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     'refreshes mounted CodeMirror read-only state in both directions (initially %s), without document edits',
     async (initial) => {

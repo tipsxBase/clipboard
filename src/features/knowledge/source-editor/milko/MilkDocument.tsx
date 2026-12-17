@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { bindEditorLinks } from '../editorLinks';
 import { isMac } from '@/lib/is';
 import { MilkDialog } from './MilkDialog';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -12,6 +13,7 @@ interface Props {
   preferences: React.RefObject<Preferences | undefined>;
   register: (session: MilkSession | null) => void;
   pending: () => void;
+  onLinkError: (message: string) => void;
   save?: () => void;
   change: (markdown: string) => void;
   recover: (markdown: string, reason: string) => void;
@@ -55,7 +57,7 @@ export function MilkDocument(props: Props) {
   const draft = useRef(props.markdown);
   const current = useRef<MilkSession | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const unbindKeys = useRef<(() => void) | undefined>(undefined);
+  const unbindFrame = useRef<(() => void) | undefined>(undefined);
   const generation = useRef(0);
   const latest = useRef(props);
   useLayoutEffect(() => {
@@ -70,7 +72,7 @@ export function MilkDocument(props: Props) {
   useLayoutEffect(
     () => () => {
       generation.current++;
-      unbindKeys.current?.();
+      unbindFrame.current?.();
       latest.current.register(null);
       current.current?.dispose();
       current.current = null;
@@ -78,7 +80,7 @@ export function MilkDocument(props: Props) {
     []
   );
   async function load() {
-    unbindKeys.current?.();
+    unbindFrame.current?.();
     setDialog(null);
     // A frame reload must not revert to the content from the last mode switch.
     latest.current.register(null);
@@ -119,7 +121,19 @@ export function MilkDocument(props: Props) {
       current.current = session;
       if (latest.current.editable !== props.editable) session.setReadOnly(!latest.current.editable);
       session.theme(document.documentElement.classList.contains('dark'));
-      unbindKeys.current = bindEditorKeys(page);
+      const unbindKeys = bindEditorKeys(page);
+      const unbindLinks = bindEditorLinks(
+        page.document,
+        frame.current!.parentElement!,
+        () => latest.current.editable,
+        (message) => {
+          if (live()) latest.current.onLinkError(message);
+        }
+      );
+      unbindFrame.current = () => {
+        unbindKeys?.();
+        unbindLinks();
+      };
       latest.current.register(session);
     } catch {
       if (live()) latest.current.failed(draft.current);

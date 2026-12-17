@@ -4,7 +4,40 @@ Open **知识库**, select or create a note, and edit its body. **保存** or Cm
 submits Markdown through the existing knowledge-item command. The editor updates
 its saved baseline only after that command succeeds. **MilkO Markdown**, **源码** and **富文本** share the current Markdown draft.
 
+## Web links
+
+In both Rich Editor and MilkO, hover over a link to check the address and
+platform shortcut. Click to place the caret, then Cmd/Ctrl-click to open the
+URL once. In read-only mode use a plain click. Confirm that a mode switch does
+not leave a stale hint or duplicate handlers. Check that MilkO heading links
+stay in the note and rich WikiLinks still navigate internally. Automated tests
+mock the system opener. Check the default browser separately in the desktop app.
+
+## Document anchors and nested formatting
+
+Place a table link `[Start](#mini)` above a standalone `<a id="mini"></a>`
+and a heading with a different name. In both rich editors, click the link from
+outside the table and check that the heading scrolls into view on the first
+click. Test a repeated heading slug and an unknown fragment. Navigation should
+not dirty the draft or open the browser. In Rich Editor, include a codespan
+inside bold text, change another paragraph, save and reopen. Verify both marks
+and the original anchor spelling survive. Extra HTML attributes must still
+trigger the source fallback.
+
+## Long Markdown notes
+
+Open a 100,000-character Markdown note with CRLF line endings in Rich Editor.
+Edit the last paragraph, save and reopen. Check that earlier formatting and
+line endings remain intact. Above 500,000 UTF-16 code units, verify that Source
+opens first and a manual switch still works for supported Markdown. A NUL
+should give a specific explanation and leave the source draft intact.
+
 ## MilkO shortcut regression
+
+Open a TypeScript fence in light mode before changing any settings. Check that
+the active line, number and fold marker share a subtle background. Switch to
+dark mode and back with the cursor in the same block. Check that the syntax
+colors and gutter update together without marking the document dirty.
 
 Run `pnpm exec vitest run src/features/knowledge/source-editor/milko`. The dialog lists 26 actions counting each heading level. The real Crepe integration checks 20 commands in 13 contexts including compact headings, duplicate text, lists, CRLF, images and quotes. Each changed document must merge, undo to the original bytes and redo to the edited draft. Contexts without a change are checked separately. The suite also checks the frame save callback, outline, find navigation, CodeMirror exit, read-only mode and branching history.
 
@@ -23,6 +56,11 @@ On macOS, verify that ⌘A, Backspace, ⌘Z and ⇧⌘Z operate on the MilkO doc
 Browser integration checks use synthetic content and the save callback. A packaged desktop save, platform IME and permission-dependent clipboard access require separate native verification.
 
 ## Outline
+
+In MilkO, scroll a long note to the end. The outline button and MilkO title
+should remain vertically centered in the same header. Narrow the pane until
+the tools wrap and jump to a heading. Both the heading and the first outline
+entry should remain visible below the header.
 
 In rich text, open **目录** and try two headings with the same name, skipped
 levels and a fenced code sample. Check that each heading jumps independently,
