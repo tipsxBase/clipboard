@@ -1,3 +1,17 @@
+# Clipo v0.8.1
+
+## 简体中文
+
+- **应用更新**：在左下角检查更新。发现新版本后，点击并确认才开始下载。下载期间可继续使用 Clipo，圆环显示进度。下载失败可重试，校验完成后可立即安装并重启，也可稍后安装。
+- **插件管理**：点击左下角的「插件」，在「已安装」「插件市场」「可用更新」之间切换。支持搜索、查看权限、导入插件包和切换本地保留版本。切换页面时下载会继续。
+- **菜单提示**：左侧菜单图标的提示统一显示在右侧。修复 Excalidraw 和 Draw.io 收起侧栏后提示被画布遮挡的问题，以及 macOS 上部分提示文字被截断的问题。
+
+## English
+
+- **App updates** — Check for updates at the bottom left. Downloads start after confirmation and run in the background. Follow the progress ring, retry a failed download, or install a verified update now or later.
+- **Plugin management** — Open **Plugins** above **Settings** to search installed plugins, browse the catalog, and find available updates. Inspect permissions, import packages, or switch to a version kept locally. Downloads continue when you switch pages.
+- **Menu tooltips** — Tooltips appear to the right of each icon. They stay visible over Excalidraw and Draw.io when the sidebar is collapsed. This release also fixes clipped tooltip text on macOS.
+
 # Clipo v0.8.0
 
 ## 简体中文
