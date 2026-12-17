@@ -72,11 +72,18 @@ export function KnowledgeSearchRow({ result, isSelected, onClick }: KnowledgeSea
         <span className="flex-1 min-w-0 text-sm truncate font-medium">{result.title}</span>
       </div>
       {result.snippet && (
-        <div
-          className="text-xs text-muted-foreground line-clamp-2 leading-relaxed pl-6 [&_b]:text-primary [&_b]:font-semibold"
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: result.snippet }}
-        />
+        <div className="text-xs text-muted-foreground line-clamp-2 leading-relaxed pl-6">
+          {/* SQLite FTS wraps matches in <mark>. Render the note itself as plain text. */}
+          {result.snippet.split(/<mark>([\s\S]*?)<\/mark>/g).map((part, i) =>
+            i % 2 ? (
+              <mark key={i} className="bg-transparent font-semibold text-primary">
+                {part}
+              </mark>
+            ) : (
+              part
+            )
+          )}
+        </div>
       )}
     </button>
   );

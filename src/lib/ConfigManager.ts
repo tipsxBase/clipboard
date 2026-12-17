@@ -245,7 +245,7 @@ export class ConfigManager {
       console.log('Config imported successfully');
     } catch (error) {
       console.error('Failed to import config:', error);
-      throw new Error('Invalid config format');
+      throw Object.assign(new Error('Invalid config format'), { cause: error });
     }
   }
 
