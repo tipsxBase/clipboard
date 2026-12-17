@@ -64,16 +64,12 @@ export function ClipboardPage() {
   const FOCUS_REFRESH_THROTTLE_MS = 600;
   const clipboardRef = useRef(clipboard);
   const searchRef = useRef<HTMLInputElement>(null);
-  const settingsRef = useRef(settings);
 
   // Keep refs updated
   useEffect(() => {
     clipboardRef.current = clipboard;
   }, [clipboard]);
 
-  useEffect(() => {
-    settingsRef.current = settings;
-  }, [settings]);
 
   const { setPreviewItem } = clipboard;
   useEffect(() => {
@@ -199,7 +195,6 @@ export function ClipboardPage() {
       if (!isClipboardHistoryShortcut(e)) return;
 
       const clip = clipboardRef.current;
-      const sett = settingsRef.current;
       const len = clip.filteredHistory.length;
       if (len === 0 && e.key !== 'Escape') return;
 
@@ -225,7 +220,6 @@ export function ClipboardPage() {
           clip.setPreviewItem(clip.filteredHistory[clip.selectedIndex]);
       } else if (e.key === 'Escape') {
         if (clip.previewItem) clip.setPreviewItem(null);
-        else if (sett.showSettings) sett.setShowSettings(false);
       }
     };
 

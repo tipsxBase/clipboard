@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
-import { Outlet, useMatch, useLocation } from 'react-router-dom';
+import { Outlet, useMatch, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import type { Contributions } from '@/features/workspace/collection';
@@ -14,7 +14,6 @@ import { workspace } from '@/features/workspace/registry';
 import { WorkspaceRail } from '@/components/WorkspaceRail';
 import { PermissionDialog } from '@/components/PermissionDialog';
 import { UpdateControl } from '@/components/UpdateDialog';
-import { SettingsDialog } from '@/features/clipboard/components/SettingsDialog';
 import { useSettings } from '@/hooks/useSettings';
 import { mainWindowFrame } from '@/lib/mainWindowFrame';
 import { WindowChrome } from './WindowChrome';
@@ -62,6 +61,17 @@ function useEditorPlugin(plugin: EditorPlugin) {
 export function RootLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { pathname } = useLocation();
+  const isSettings = Boolean(useMatch('/settings/*'));
+  const navigate = useNavigate();
+  const openSettings = useCallback((): void => {
+    void navigate('/settings/general', { replace: isSettings });
+  }, [navigate, isSettings]);
+  useEffect(() => {
+    const unsub = listen('open-settings', openSettings);
+    return () => {
+      void unsub.then((stop) => stop()).catch(console.error);
+    };
+  }, [openSettings]);
   const extension = useMatch('/extensions/:instanceId?');
   const isExtension = Boolean(extension);
   const isPlugins = Boolean(useMatch('/plugins'));
@@ -159,18 +169,20 @@ export function RootLayout() {
     <div
       className="clipo-workspace relative flex h-screen overflow-hidden bg-background"
       data-module={
-        isPlugins
-          ? 'plugins'
-          : isExtension
-            ? 'extensions'
-            : isChat
-              ? 'chat'
-              : isKnowledge
-                ? 'knowledge'
-                : 'clipboard'
+        isSettings
+          ? 'settings'
+          : isPlugins
+            ? 'plugins'
+            : isExtension
+              ? 'extensions'
+              : isChat
+                ? 'chat'
+                : isKnowledge
+                  ? 'knowledge'
+                  : 'clipboard'
       }
       data-sidebar={sidebarCollapsed || !hasSidebar ? 'collapsed' : 'expanded'}
-      data-board-blocked={settings.showSettings || updateDialogOpen || Boolean(screenshotError)}
+      data-board-blocked={updateDialogOpen || Boolean(screenshotError)}
       data-window-frame={mainWindowFrame()}
       onDrop={(event) => {
         // A file dropped outside a drop target must not navigate the WebView away from Clipo.
@@ -185,22 +197,24 @@ export function RootLayout() {
         workspaceLabel={
           activeExtension?.activity?.title ??
           t(
-            isPlugins
-              ? 'plugins.title'
-              : isExtension
-                ? 'workspace.title'
-                : isChat
-                  ? 'chat.workspace'
-                  : isKnowledge
-                    ? isKnowledgeTrash
-                      ? 'knowledge.trash'
-                      : 'knowledge.tabKnowledge'
-                    : 'knowledge.tabClipboard'
+            isSettings
+              ? 'settings.title'
+              : isPlugins
+                ? 'plugins.title'
+                : isExtension
+                  ? 'workspace.title'
+                  : isChat
+                    ? 'chat.workspace'
+                    : isKnowledge
+                      ? isKnowledgeTrash
+                        ? 'knowledge.trash'
+                        : 'knowledge.tabKnowledge'
+                      : 'knowledge.tabClipboard'
           )
         }
       />
 
-      <WorkspaceRail onOpenSettings={settings.openSettings}>
+      <WorkspaceRail onOpenSettings={openSettings}>
         <UpdateControl onDialogChange={setUpdateDialogOpen} />
       </WorkspaceRail>
       <main className="min-w-0 flex-1 overflow-hidden">
@@ -234,55 +248,6 @@ export function RootLayout() {
 
       {/* Permission Dialog */}
       {showPermissionDialog && <PermissionDialog />}
-
-      {/* Settings Dialog */}
-      <SettingsDialog
-        open={settings.showSettings}
-        onOpenChange={settings.setShowSettings}
-        config={settings.config}
-        tempShortcut={settings.tempShortcut}
-        tempScreenshotShortcut={settings.tempScreenshotShortcut}
-        tempMaxSize={settings.tempMaxSize}
-        tempKnowledgeTrashRetentionDays={settings.tempKnowledgeTrashRetentionDays}
-        tempLanguage={settings.tempLanguage}
-        tempTheme={settings.tempTheme}
-        tempCompactMode={settings.tempCompactMode}
-        tempClearPinnedOnClear={settings.tempClearPinnedOnClear}
-        tempClearCollectedOnClear={settings.tempClearCollectedOnClear}
-        tempScreenshotFormat={settings.tempScreenshotFormat}
-        tempScreenshotQuality={settings.tempScreenshotQuality}
-        tempScreenshotSaveAction={settings.tempScreenshotSaveAction}
-        isRecording={settings.isRecording}
-        isRecordingScreenshotShortcut={settings.isRecordingScreenshotShortcut}
-        isAutoStart={settings.isAutoStart}
-        onSetTempShortcut={settings.setTempShortcut}
-        onSetTempScreenshotShortcut={settings.setTempScreenshotShortcut}
-        onSetTempMaxSize={settings.setTempMaxSize}
-        onSetTempKnowledgeTrashRetentionDays={settings.setTempKnowledgeTrashRetentionDays}
-        onSetTempLanguage={settings.setTempLanguage}
-        onSetTempTheme={settings.setTempTheme}
-        onSetTempCompactMode={settings.setTempCompactMode}
-        onSetTempClearPinnedOnClear={settings.setTempClearPinnedOnClear}
-        onSetTempClearCollectedOnClear={settings.setTempClearCollectedOnClear}
-        onSetTempScreenshotFormat={settings.setTempScreenshotFormat}
-        onSetTempScreenshotQuality={settings.setTempScreenshotQuality}
-        onSetTempScreenshotSaveAction={settings.setTempScreenshotSaveAction}
-        tempApiKey={settings.tempApiKey}
-        tempAiModel={settings.tempAiModel}
-        tempProvider={settings.tempProvider}
-        tempBaseUrl={settings.tempBaseUrl}
-        onSetTempApiKey={settings.setTempApiKey}
-        onSetTempAiModel={settings.setTempAiModel}
-        onSetTempProvider={settings.setTempProvider}
-        onSetTempBaseUrl={settings.setTempBaseUrl}
-        onStartRecordingShortcut={settings.startRecordingShortcut}
-        onStartRecordingScreenshotShortcut={settings.startRecordingScreenshotShortcut}
-        onStopRecordingShortcut={settings.stopRecordingShortcut}
-        onStopRecordingScreenshotShortcut={settings.stopRecordingScreenshotShortcut}
-        onToggleAutoStart={settings.toggleAutoStart}
-        onSaveConfig={settings.saveConfig}
-        onLoadConfig={settings.loadConfig}
-      />
     </div>
   );
 }

@@ -9,7 +9,12 @@
   --workspace-chrome-height: 46px;
 }
 
-.clipo-workspace:is([data-module='knowledge'], [data-module='extensions'], [data-module='plugins']) {
+.clipo-workspace:is(
+  [data-module='knowledge'],
+  [data-module='extensions'],
+  [data-module='plugins'],
+  [data-module='settings']
+) {
   --workspace-sidebar-width: min(
     var(--workspace-sidebar-preferred-width),
     calc((100vw - var(--workspace-rail-width)) * 0.45)

@@ -11,6 +11,13 @@ const routes: RouteObject[] = [
         element: <ClipboardPage />,
       },
       {
+        path: 'settings/:section?',
+        lazy: async () => {
+          const { SettingsPage } = await import('@/features/settings/SettingsPage');
+          return { Component: SettingsPage };
+        },
+      },
+      {
         path: 'plugins',
         lazy: async () => {
           const { PluginsPage } = await import('@/features/plugins/PluginSettings');

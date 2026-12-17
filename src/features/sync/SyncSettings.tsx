@@ -36,12 +36,15 @@ type Status = {
 type Action = 'folder' | 'test' | 'create' | 'join' | 'run' | 'restore' | 'stop';
 const getStatus = () => invoke<Status>('sync_action', { action: 'status' });
 
-export function SyncSettings() {
+export function SyncSettings({ onSetupChange }: { onSetupChange?: (active: boolean) => void }) {
   const { i18n } = useTranslation();
   const l = (zh: string, en: string) => (i18n?.language?.startsWith('zh') ? zh : en);
   const methods = { folder: l('本地文件夹', 'Local folder'), webdav: 'WebDAV', s3: 'S3' };
   const [status, setStatus] = useState<Status>();
   const [setup, setSetup] = useState(false);
+  useEffect(() => {
+    onSetupChange?.(setup);
+  }, [setup, onSetupChange]);
   const [provider, setProvider] = useState<Provider>('folder');
   const [fields, setFields] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<'create' | 'join'>();
@@ -222,11 +225,11 @@ export function SyncSettings() {
   }
 
   return (
-    <section className="space-y-3 border-t pt-4 text-xs leading-relaxed">
+    <section className="space-y-3 text-xs leading-relaxed">
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <Cloud className="size-4" />
-          {l('数据同步', 'Data sync')}
+          {l('启用同步', 'Enable sync')}
         </h3>
         <Switch
           aria-label={l('启用同步', 'Enable sync')}

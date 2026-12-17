@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type EventCallback } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SettingsPage } from '@/features/settings/SettingsPage';
 import { RootLayout } from './index';
 import { workspace } from '@/features/workspace/registry';
 import { createStore } from 'zustand/vanilla';
@@ -58,7 +59,7 @@ const updateButton = (label: string) =>
   )!;
 const field = () => document.querySelector<HTMLInputElement>('#knowledge-trash-retention-days')!;
 const saveButton = () =>
-  [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+  [...document.querySelectorAll<HTMLButtonElement>('main footer button')].find(
     (button) => button.textContent === 'settings.save'
   )!;
 
@@ -102,7 +103,14 @@ beforeEach(async () => {
   document.body.append(container);
   root = createRoot(container);
   const router = createMemoryRouter([
-    { path: '/', element: <RootLayout />, children: [{ path: 'extensions/:instanceId' }] },
+    {
+      path: '/',
+      element: <RootLayout />,
+      children: [
+        { path: 'extensions/:instanceId' },
+        { path: 'settings/:section', element: <SettingsPage /> },
+      ],
+    },
   ]);
   await act(async () => root.render(<RouterProvider router={router} />));
 });
@@ -117,6 +125,10 @@ const openSettings = () =>
   act(async () => {
     container.querySelector<HTMLButtonElement>('button[aria-label="actions.settings"]')!.click();
   });
+const category = (section: string) =>
+  act(async () =>
+    container.querySelector<HTMLAnchorElement>('a[href="/settings/' + section + '"]')!.click()
+  );
 const enterDays = (value: string) =>
   act(async () => {
     const input = field();
@@ -394,13 +406,15 @@ it('groups plugins, settings and updates in order at the bottom of the rail', as
   expect(settings.nextElementSibling?.querySelector('[data-update-phase]')).toBe(railUpdate());
   expect(railUpdate().parentElement?.nextElementSibling).toBeNull();
   await openSettings();
-  const dialog = document.querySelector('[role="dialog"]')!;
-  expect(dialog.textContent).not.toContain('plugins.title');
-  expect(dialog.textContent).not.toContain('plugins.market');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(container.querySelector('#settings-heading')?.textContent).toBe('settings.general');
+  expect(container.querySelectorAll('#workspace-sidebar nav a')).toHaveLength(10);
+  expect(saveButton()).toBeUndefined();
 });
 
 it('shows 30 days by default and sends the edited retention through Settings', async () => {
   await openSettings();
+  await category('knowledge');
   expect(field()?.value).toBe('30');
   await enterDays('7');
   await act(async () => saveButton().click());
@@ -410,13 +424,19 @@ it('shows 30 days by default and sends the edited retention through Settings', a
       knowledgeTrashRetentionDays: 7,
     })
   );
+  expect(saveButton()).toBeUndefined();
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="actions.goBack"]')!.click()
+  );
   expect(field()).toBeNull();
   await openSettings();
+  await category('knowledge');
   expect(field().value).toBe('7');
 });
 
 it('blocks invalid retention and preserves the new value when writing fails', async () => {
   await openSettings();
+  await category('knowledge');
   for (const invalid of ['', '0', '366', '7.5']) {
     await enterDays(invalid);
     expect(field().getAttribute('aria-invalid')).toBe('true');
@@ -427,21 +447,14 @@ it('blocks invalid retention and preserves the new value when writing fails', as
   await enterDays('365');
   await act(async () => saveButton().click());
   expect(field().value).toBe('365');
-  const alerts = Array.from(document.querySelectorAll('[role="dialog"] [role="alert"]'));
+  const alerts = Array.from(document.querySelectorAll('main [role="alert"]'));
   expect(alerts.map((alert) => alert.textContent)).toContain('toast.settingsSaveErrorWrite failed');
 });
 
 it('shows the full OpenCode notice under About Clipo and Third-party licenses', async () => {
   await openSettings();
-  const aboutButton = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
-  ).find((button) => button.textContent === 'settings.aboutClipo');
-  expect(aboutButton).toBeDefined();
-  await act(async () => aboutButton!.click());
-  const about = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
-    (dialog) =>
-      dialog.querySelector('[data-slot="dialog-title"]')?.textContent === 'settings.aboutClipo'
-  );
+  await category('about');
+  const about = container.querySelector('main');
   const disclosure = about?.querySelector<HTMLDetailsElement>('details');
   expect(disclosure?.querySelector('summary')?.textContent).toBe('settings.thirdPartyLicenses');
   await act(async () => disclosure!.querySelector('summary')!.click());

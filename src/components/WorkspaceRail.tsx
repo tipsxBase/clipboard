@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { viewPath, workspace } from '@/features/workspace/registry';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { usePluginUpdates } from '@/features/plugins/updates';
@@ -91,6 +91,7 @@ export function WorkspaceRail({
 
   const pluginsLabel = t('plugins.title');
   const updateCount = count ? t('plugins.updateCount', { count }) : '';
+  const inSettings = Boolean(useMatch('/settings/*'));
   const settingsLabel = t('actions.settings');
 
   return (
@@ -127,7 +128,8 @@ export function WorkspaceRail({
               type="button"
               variant="ghost"
               size="icon-lg"
-              className="text-muted-foreground"
+              aria-current={inSettings ? 'page' : undefined}
+              className={inSettings ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}
               aria-label={settingsLabel}
               onClick={onOpenSettings}
             >

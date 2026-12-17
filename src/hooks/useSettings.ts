@@ -34,31 +34,35 @@ function getEffectiveLanguage(language: string) {
   return language === 'auto' ? (navigator.language.startsWith('zh') ? 'zh' : 'en') : language;
 }
 
+export function settingsValues(nextConfig: AppConfig) {
+  return {
+    shortcut: nextConfig.shortcut,
+    screenshotShortcut: nextConfig.screenshot_shortcut || 'CommandOrControl+Shift+S',
+    maxSize: nextConfig.max_history_size,
+    knowledgeTrashRetentionDays: String(
+      parseKnowledgeTrashRetentionDays(String(nextConfig.knowledge_trash_retention_days)) ??
+        DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS
+    ),
+    language: nextConfig.language || 'auto',
+    theme: nextConfig.theme || 'auto',
+    compactMode: nextConfig.compact_mode || false,
+    clearPinnedOnClear: nextConfig.clear_pinned_on_clear || false,
+    clearCollectedOnClear: nextConfig.clear_collected_on_clear || false,
+    screenshotFormat: (nextConfig.screenshot_format as 'png' | 'jpeg' | 'webp') || 'png',
+    screenshotQuality: nextConfig.screenshot_quality ?? 90,
+    screenshotSaveAction:
+      (nextConfig.screenshot_save_action as 'clipboard' | 'file' | 'both') || 'clipboard',
+    apiKey: nextConfig.anthropic_api_key ?? '',
+    aiModel: nextConfig.ai_model ?? 'claude-opus-4-5',
+    provider: nextConfig.provider ?? 'anthropic',
+    baseUrl: nextConfig.api_base_url ?? '',
+  };
+}
+
 export function useSettings() {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const [config, setConfig] = useState<AppConfig>(defaultConfig);
-  const [showSettings, setShowSettings] = useState(false);
-  const [tempShortcut, setTempShortcut] = useState('');
-  const [tempScreenshotShortcut, setTempScreenshotShortcut] = useState('');
-  const [tempMaxSize, setTempMaxSize] = useState(20);
-  const [tempKnowledgeTrashRetentionDays, setTempKnowledgeTrashRetentionDays] = useState(
-    String(DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS)
-  );
-  const [tempLanguage, setTempLanguage] = useState('auto');
-  const [tempTheme, setTempTheme] = useState('auto');
-  const [tempCompactMode, setTempCompactMode] = useState(false);
-  const [tempClearPinnedOnClear, setTempClearPinnedOnClear] = useState(false);
-  const [tempClearCollectedOnClear, setTempClearCollectedOnClear] = useState(false);
-  const [tempScreenshotFormat, setTempScreenshotFormat] = useState<'png' | 'jpeg' | 'webp'>('png');
-  const [tempScreenshotQuality, setTempScreenshotQuality] = useState(90);
-  const [tempScreenshotSaveAction, setTempScreenshotSaveAction] = useState<
-    'clipboard' | 'file' | 'both'
-  >('clipboard');
-  const [tempApiKey, setTempApiKey] = useState('');
-  const [tempAiModel, setTempAiModel] = useState('claude-opus-4-5');
-  const [tempProvider, setTempProvider] = useState('anthropic');
-  const [tempBaseUrl, setTempBaseUrl] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [isRecordingScreenshotShortcut, setIsRecordingScreenshotShortcut] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -101,98 +105,53 @@ export function useSettings() {
     };
   }, []);
 
-  const syncTempConfig = useCallback((nextConfig: AppConfig) => {
-    setTempShortcut(nextConfig.shortcut);
-    setTempScreenshotShortcut(nextConfig.screenshot_shortcut || 'CommandOrControl+Shift+S');
-    setTempMaxSize(nextConfig.max_history_size);
-    setTempKnowledgeTrashRetentionDays(
-      String(
-        parseKnowledgeTrashRetentionDays(String(nextConfig.knowledge_trash_retention_days)) ??
-          DEFAULT_KNOWLEDGE_TRASH_RETENTION_DAYS
-      )
-    );
-    setTempLanguage(nextConfig.language || 'auto');
-    setTempTheme(nextConfig.theme || 'auto');
-    setTempCompactMode(nextConfig.compact_mode || false);
-    setTempClearPinnedOnClear(nextConfig.clear_pinned_on_clear || false);
-    setTempClearCollectedOnClear(nextConfig.clear_collected_on_clear || false);
-    setTempScreenshotFormat((nextConfig.screenshot_format as 'png' | 'jpeg' | 'webp') || 'png');
-    setTempScreenshotQuality(nextConfig.screenshot_quality ?? 90);
-    setTempScreenshotSaveAction(
-      (nextConfig.screenshot_save_action as 'clipboard' | 'file' | 'both') || 'clipboard'
-    );
-    setTempApiKey(nextConfig.anthropic_api_key ?? '');
-    setTempAiModel(nextConfig.ai_model ?? 'claude-opus-4-5');
-    setTempProvider(nextConfig.provider ?? 'anthropic');
-    setTempBaseUrl(nextConfig.api_base_url ?? '');
-  }, []);
-
   const loadConfig = useCallback(async () => {
     try {
       const nextConfig = await invoke<AppConfig>('get_config');
       setConfig(nextConfig);
-      syncTempConfig(nextConfig);
+
       await i18next.changeLanguage(getEffectiveLanguage(nextConfig.language || 'auto'));
       applyTheme(nextConfig.theme || 'auto');
       setIsPaused(await invoke<boolean>('get_paused'));
     } catch (error) {
       console.error('Failed to load config:', error);
     }
-  }, [syncTempConfig]);
+  }, []);
 
-  const saveConfig = useCallback(async () => {
-    const knowledgeTrashRetentionDays = parseKnowledgeTrashRetentionDays(
-      tempKnowledgeTrashRetentionDays
-    );
-    if (knowledgeTrashRetentionDays === null)
-      throw new Error(t('settings.knowledgeTrashRetentionInvalid'));
-    await invoke('save_config', {
-      shortcut: tempShortcut,
-      maxHistorySize: tempMaxSize,
-      knowledgeTrashRetentionDays,
-      language: tempLanguage,
-      theme: tempTheme,
-      compactMode: tempCompactMode,
-      clearPinnedOnClear: tempClearPinnedOnClear,
-      clearCollectedOnClear: tempClearCollectedOnClear,
-      screenshotShortcut: tempScreenshotShortcut,
-      screenshotFormat: tempScreenshotFormat,
-      screenshotQuality: tempScreenshotQuality,
-      screenshotSaveAction: tempScreenshotSaveAction,
-      anthropicApiKey: tempApiKey || null,
-      aiModel: tempAiModel || null,
-      provider: tempProvider,
-      apiBaseUrl: tempBaseUrl || null,
-    });
-    await loadConfig();
-    showToast(t('toast.settingsSaved'));
-  }, [
-    loadConfig,
-    showToast,
-    t,
-    tempApiKey,
-    tempAiModel,
-    tempProvider,
-    tempBaseUrl,
-    tempClearCollectedOnClear,
-    tempClearPinnedOnClear,
-    tempCompactMode,
-    tempLanguage,
-    tempMaxSize,
-    tempKnowledgeTrashRetentionDays,
-    tempScreenshotFormat,
-    tempScreenshotQuality,
-    tempScreenshotSaveAction,
-    tempScreenshotShortcut,
-    tempShortcut,
-    tempTheme,
-  ]);
+  const saveConfig = useCallback(
+    async (draft: ReturnType<typeof settingsValues>) => {
+      const knowledgeTrashRetentionDays = parseKnowledgeTrashRetentionDays(
+        draft.knowledgeTrashRetentionDays
+      );
+      if (knowledgeTrashRetentionDays === null)
+        throw new Error(t('settings.knowledgeTrashRetentionInvalid'));
+      await invoke('save_config', {
+        shortcut: draft.shortcut,
+        maxHistorySize: draft.maxSize,
+        knowledgeTrashRetentionDays,
+        language: draft.language,
+        theme: draft.theme,
+        compactMode: draft.compactMode,
+        clearPinnedOnClear: draft.clearPinnedOnClear,
+        clearCollectedOnClear: draft.clearCollectedOnClear,
+        screenshotShortcut: draft.screenshotShortcut,
+        screenshotFormat: draft.screenshotFormat,
+        screenshotQuality: draft.screenshotQuality,
+        screenshotSaveAction: draft.screenshotSaveAction,
+        anthropicApiKey: draft.apiKey || null,
+        aiModel: draft.aiModel || null,
+        provider: draft.provider,
+        apiBaseUrl: draft.baseUrl || null,
+      });
+      await loadConfig();
+      showToast(t('toast.settingsSaved'));
+    },
+    [loadConfig, showToast, t]
+  );
 
-  const openSettings = useCallback(() => {
-    setShowSettings(true);
-    syncTempConfig(configRef.current);
+  const refreshAutoStart = useCallback(() => {
     isEnabled().then(setIsAutoStart).catch(console.error);
-  }, [syncTempConfig]);
+  }, []);
 
   const toggleAutoStart = useCallback(async () => {
     try {
@@ -246,9 +205,6 @@ export function useSettings() {
       listen('config-updated', () => {
         void loadConfig();
       }),
-      listen('open-settings', () => {
-        openSettings();
-      }),
       listen('pause-state-changed', (event) => {
         setIsPaused(event.payload as boolean);
       }),
@@ -257,51 +213,17 @@ export function useSettings() {
     return () => {
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [loadConfig, openSettings]);
+  }, [loadConfig]);
 
   return {
     config,
-    showSettings,
-    setShowSettings,
-    tempShortcut,
-    setTempShortcut,
-    tempScreenshotShortcut,
-    setTempScreenshotShortcut,
-    tempMaxSize,
-    setTempMaxSize,
-    tempKnowledgeTrashRetentionDays,
-    setTempKnowledgeTrashRetentionDays,
-    tempLanguage,
-    setTempLanguage,
-    tempTheme,
-    setTempTheme,
-    tempCompactMode,
-    setTempCompactMode,
     isRecording,
     isRecordingScreenshotShortcut,
     isPaused,
     isAutoStart,
-    tempClearPinnedOnClear,
-    setTempClearPinnedOnClear,
-    tempClearCollectedOnClear,
-    setTempClearCollectedOnClear,
-    tempScreenshotFormat,
-    setTempScreenshotFormat,
-    tempScreenshotQuality,
-    setTempScreenshotQuality,
-    tempScreenshotSaveAction,
-    setTempScreenshotSaveAction,
-    tempApiKey,
-    setTempApiKey,
-    tempAiModel,
-    setTempAiModel,
-    tempProvider,
-    setTempProvider,
-    tempBaseUrl,
-    setTempBaseUrl,
     loadConfig,
     saveConfig,
-    openSettings,
+    refreshAutoStart,
     toggleAutoStart,
     togglePause,
     startRecordingShortcut,

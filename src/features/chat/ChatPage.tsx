@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   AlertDialog,
@@ -98,6 +98,7 @@ function promptSources(text: string, attached: readonly ChatSource[]): ChatSourc
 
 export function ChatPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const shell = useOutletContext<WorkspaceOutletContext>();
   const chat = useAiChat();
   const [drafts, setDrafts] = useState(loadChatDrafts);
@@ -984,7 +985,7 @@ export function ChatPage() {
         onOpenChange={setModelPickerOpen}
         model={modelChoice?.id ?? model}
         variant={modelChoice?.variant}
-        onSettings={shell?.settings.openSettings}
+        onSettings={shell ? () => void navigate('/settings/ai') : undefined}
         onChange={(choice) =>
           setModelChoices((current) => ({ ...current, [draftKey]: { ...choice, provider } }))
         }
