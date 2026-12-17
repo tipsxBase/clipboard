@@ -1,3 +1,15 @@
+# Clipo v0.9.0
+
+## 简体中文
+
+- 知识库 Markdown 编辑器统一了组件和样式命名。新建折叠块使用 `clipo-details`，标题级别保存在 `data-clipo-toggle` 中。
+- **升级提示** 旧版折叠块不会自动迁移，富文本模式无法识别旧标记。请先备份含折叠块的笔记，再在源码模式中将对应 `<details>` 标签的类名改为 `clipo-details`。若有标题级别属性，将属性名改为 `data-clipo-toggle`，保留原值。
+
+## English
+
+- The knowledge base Markdown editor now uses consistent component and style names. New fold blocks use `clipo-details` and store the heading level in `data-clipo-toggle`.
+- **Upgrade note** Rich Editor no longer recognizes the previous fold markup. There is no automatic migration. Back up affected notes, then use Source mode to change the class on each fold’s `<details>` tag to `clipo-details`. If a heading level is present, rename its attribute to `data-clipo-toggle` and keep the value.
+
 # Clipo v0.8.1
 
 ## 简体中文
