@@ -1,0 +1,14 @@
+[
+  {
+    "id": "example.line-count",
+    "name": "行数统计",
+    "version": "1.0.0",
+    "apiVersion": 1,
+    "permissions": [
+      "selectedText"
+    ],
+    "sha256": "e76240c0405d4b1a3c0ec5247bc142bc8efeebfbcb898ee8d0111104c42749e8",
+    "url": "line-count.js",
+    "publisher": "example"
+  }
+]
