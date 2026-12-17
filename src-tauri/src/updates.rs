@@ -86,9 +86,9 @@ mod update_progress_tests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Phase {
+enum Phase {
     #[default]
     Idle,
     Checking,

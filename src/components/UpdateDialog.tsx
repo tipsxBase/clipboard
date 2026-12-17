@@ -17,7 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { RailTooltip } from './root-layout/RailTooltip';
 import { useUpdater, type UpdatePhase, type UpdateStatus } from '@/hooks/useUpdater';
 import { cn } from '@/lib/utils';
 
@@ -101,33 +100,40 @@ export function UpdateControl({ onDialogChange }: { onDialogChange: (open: boole
 
   return (
     <>
-      <RailTooltip label={label} notice={notice && !prompt ? t(notice) : undefined}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          data-update-phase={phase}
-          aria-label={label}
-          aria-disabled={busy}
-          className={cn(
-            'text-muted-foreground',
-            (phase === 'available' || phase === 'downloading') && 'bg-primary/10 text-primary',
-            phase === 'ready' && 'bg-green-500/10 text-green-700 dark:text-green-400',
-            failed && 'text-destructive',
-            busy && 'cursor-default'
-          )}
-          onClick={activate}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-lg"
+        data-update-phase={phase}
+        title={label}
+        aria-label={label}
+        aria-disabled={busy}
+        className={cn(
+          'text-muted-foreground',
+          (phase === 'available' || phase === 'downloading') && 'bg-primary/10 text-primary',
+          phase === 'ready' && 'bg-green-500/10 text-green-700 dark:text-green-400',
+          failed && 'text-destructive',
+          busy && 'cursor-default'
+        )}
+        onClick={activate}
+      >
+        {phase === 'downloading' ? (
+          <DownloadRing status={status} label={label} />
+        ) : (
+          <Icon
+            className={cn('size-[18px]', spinning && 'motion-safe:animate-spin')}
+            aria-hidden="true"
+          />
+        )}
+      </Button>
+      {notice && !prompt && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-0 left-full z-50 ml-2 w-max max-w-xs rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10"
         >
-          {phase === 'downloading' ? (
-            <DownloadRing status={status} label={label} />
-          ) : (
-            <Icon
-              className={cn('size-[18px]', spinning && 'motion-safe:animate-spin')}
-              aria-hidden="true"
-            />
-          )}
-        </Button>
-      </RailTooltip>
+          {t(notice)}
+        </div>
+      )}
       <Dialog open={prompt !== null} onOpenChange={(open) => !open && dismiss()}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>

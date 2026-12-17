@@ -584,8 +584,7 @@ pub async fn private_storage(
 fn allowed(label: &str, command: &str) -> bool {
     if matches!(
         command,
-        "rail_tooltip"
-            | "drawing_open"
+        "drawing_open"
             | "drawing_list"
             | "drawing_finish"
             | "board_open"
@@ -645,7 +644,6 @@ mod tests {
     fn only_host_views_can_dispatch() {
         assert!(allowed("main", "import_plugin_package"));
         for label in ["board-abc", "popup", "screenshot_1"] {
-            assert!(!allowed(label, "rail_tooltip"));
             assert!(!allowed(label, "import_plugin_package"));
         }
         for label in [

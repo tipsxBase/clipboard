@@ -15,7 +15,6 @@ mod opencode_mcp;
 mod opencode_sidecar;
 mod opencode_tools;
 mod popup;
-mod rail_tooltip;
 mod rules;
 mod screen_recording;
 mod screenshot;
@@ -108,7 +107,6 @@ pub fn run() {
             {
                 #[cfg(target_os = "macos")]
                 let _ = view.run_on_main_thread(|| editor_keys::route_to_editor(false));
-                rail_tooltip::dismiss(&view.window());
                 view.state::<plugins::ui::UiHost>().release(&view.window(), None);
             }
         })
@@ -377,7 +375,6 @@ pub fn run() {
             create_clipboard_snippet,
             delete_item,
             main_window::main_window_controls_center,
-            rail_tooltip::rail_tooltip,
             editor_keys::markdown_editor_focus,
             toggle_sensitive,
             toggle_pin,
@@ -489,7 +486,6 @@ pub fn run() {
                         api.prevent_close();
                         window.state::<plugins::PluginHost>().cancel(None);
                         window.state::<plugins::workspace::WorkspaceHost>().cancel(None);
-                        rail_tooltip::dismiss(window);
                         dismiss_main_window(window);
                     }
                     "popup" => {
@@ -501,16 +497,10 @@ pub fn run() {
                     _ => {}
                 }
             }
-            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                rail_tooltip::dismiss(window);
-            }
             tauri::WindowEvent::Focused(focused) => {
                 #[cfg(target_os = "macos")]
                 if !focused && window.label() == "main" {
                     editor_keys::route_to_editor(false);
-                }
-                if !focused {
-                    rail_tooltip::dismiss(window);
                 }
                 if *focused && window.label() == "main" {
                     sync_commands::foreground(window.app_handle());

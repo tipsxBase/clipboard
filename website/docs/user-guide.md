@@ -6,7 +6,7 @@ sidebar_position: 3
 
 ## Basic Operations
 
-Hover over an icon on the left navigation rail or focus it with Tab to see its tooltip. The bottom three buttons are **Plugins**, **Settings**, and **Check for updates**, in that order. The Plugins tooltip includes the number of available plugin updates. On macOS and Windows, native tooltips appear to the right of each icon, even when the Excalidraw or Draw.io sidebar is collapsed. They let clicks pass through to the drawing.
+Hover over an icon on the left navigation rail to see its name. Your system controls the timing and placement of the title. The bottom three buttons are **Plugins**, **Settings**, and **Check for updates**, in that order. The Plugins title includes the number of available plugin updates.
 
 **Settings** opens a page with a collapsible sidebar. Choose **General** for language and startup, **Appearance** for theme and compact mode, or **Knowledge** for trash retention. The model picker opens **AI assistant** directly. Switching categories preserves edits. **Save Changes** and **Cancel** appear when you edit preferences and apply across categories. Startup, sync actions and rule changes take effect independently. Use the window’s back arrow to return to your previous workspace. Clipo prompts you before discarding unsaved preferences or unfinished sync setup.
 

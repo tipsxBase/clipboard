@@ -75,7 +75,6 @@ beforeEach(async () => {
   vi.mocked(invoke)
     .mockReset()
     .mockImplementation(async (command, args) => {
-      if (command === 'rail_tooltip') return true;
       if (command === 'app_update_status') return { revision: 0, phase: 'idle', version: null };
       if (command === 'get_config') {
         return {
@@ -167,28 +166,22 @@ it('keeps automatic checks silent and reports no updates for a manual check', as
   expect(updateDialog()).toBeNull();
 });
 
-it('only shows the download hint on hover after a manual check', async () => {
-  stubTooltipObserver();
+it('keeps a download title without issuing commands on repeated hover', async () => {
   vi.stubGlobal('__TAURI_INTERNALS__', {});
   await clickUpdate();
   await update(1, 'checking');
   await update(2, 'available');
   vi.mocked(invoke).mockClear();
-  vi.useFakeTimers();
-  try {
-    await act(async () => {
-      railUpdate().dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('rail_tooltip', {
-      hint: expect.objectContaining({ text: 'updater.downloadNow', updatePhase: 'available' }),
-    });
-    expect(railUpdate().dataset.updatePhase).toBe('available');
-    expect(updateDialog()).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
+  await act(async () => {
+    for (let i = 0; i < 10; i++) {
+      for (const type of ['pointerover', 'pointermove', 'pointerout']) {
+        railUpdate().dispatchEvent(new MouseEvent(type, { bubbles: true }));
+      }
+    }
+  });
+  expect(railUpdate().title).toBe('updater.downloadNow');
+  expect(invoke).not.toHaveBeenCalled();
+  expect(updateDialog()).toBeNull();
 });
 
 it('requires confirmation, keeps the workspace usable, and only installs after explicit consent', async () => {
@@ -214,6 +207,7 @@ it('requires confirmation, keeps the workspace usable, and only installs after e
   await update(4, 'downloading', { downloaded: 32768, total: 104857600 });
   expect(railUpdate().getAttribute('aria-label')).toContain('32 KB / 100.0 MB · <1%');
   await update(5, 'downloading', { downloaded: 26214400, total: 104857600, percent: 25 });
+  expect(railUpdate().title).toContain('25.0 MB / 100.0 MB · 25%');
   expect(ring().getAttribute('aria-valuenow')).toBe('25');
   expect(ring().querySelector('[stroke-dashoffset]')?.getAttribute('stroke-dashoffset')).toBe('75');
   await update(2, 'available');
@@ -285,21 +279,9 @@ it('retries the failed step and never silently starts another download', async (
   ).toHaveLength(2);
 });
 
-function stubTooltipObserver() {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    }
-  );
-}
-
 it.each(['canvas', 'drawio'])(
-  'anchors native hints to each icon with the %s sidebar expanded or collapsed',
+  'keeps HTML titles on each icon with the %s sidebar expanded or collapsed',
   async (editor) => {
-    stubTooltipObserver();
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     let handle!: ReturnType<typeof workspace.register>;
     await act(async () => {
@@ -330,25 +312,13 @@ it.each(['canvas', 'drawio'])(
           'updater.check',
         ]) {
           const icon = button(label);
-          icon.getBoundingClientRect = () => new DOMRect(6, 120, 36, 36);
+          expect(icon.title).toBe(label);
           await act(async () => icon.focus());
-          expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', {
-            hint: {
-              text: label,
-              updatePhase: label === 'updater.check' ? 'idle' : undefined,
-              right: 42,
-              center: 138,
-              viewportWidth: window.innerWidth,
-              viewportHeight: window.innerHeight,
-              dark: false,
-            },
-          });
           expect(container.querySelector('header')?.textContent).toBe(
             toggle === 'knowledge.collapseSidebar' ? editor : ''
           );
-          expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(label);
+          expect(document.querySelector('[role="tooltip"]')).toBeNull();
           await act(async () => icon.blur());
-          expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', { hint: null });
         }
       }
       expect(invoke).not.toHaveBeenCalledWith('board_layout', expect.anything());
@@ -358,44 +328,17 @@ it.each(['canvas', 'drawio'])(
   }
 );
 
-it('drops superseded native hints and clears the last one on blur', async () => {
-  stubTooltipObserver();
-  vi.stubGlobal('__TAURI_INTERNALS__', {});
-  const [first, second, third] = container.querySelectorAll<HTMLElement>('.workspace-rail nav a');
-  let settle!: (shown: boolean) => void;
-  vi.mocked(invoke).mockReturnValueOnce(
-    new Promise<boolean>((resolve) => {
-      settle = resolve;
-    })
-  );
-  await act(async () => first.focus());
-  await act(async () => second.focus());
-  await act(async () => third.focus());
-  await act(async () => settle(true));
-  const calls = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === 'rail_tooltip');
-  expect(calls()).toHaveLength(2);
-  expect(calls()[1][1]).toMatchObject({ hint: { text: third.getAttribute('aria-label') } });
-  await act(async () => {
-    window.dispatchEvent(new Event('blur'));
-  });
-  expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', { hint: null });
-  expect(document.querySelector('[role="tooltip"]')).toBeNull();
-});
-
-it('shows a single accessible tooltip for each rail icon without a native title', async () => {
-  stubTooltipObserver();
+it('keeps accessible names and browser titles without custom rail tooltips', async () => {
   const controls = container.querySelectorAll<HTMLElement>('.workspace-rail :is(a, button)');
   expect(controls).toHaveLength(6);
+  vi.mocked(invoke).mockClear();
   for (const control of controls) {
-    expect(control.hasAttribute('title')).toBe(false);
+    expect(control.title).toBe(control.getAttribute('aria-label'));
     await act(async () => control.focus());
-    const tips = document.querySelectorAll('[role="tooltip"]');
-    expect(tips).toHaveLength(1);
-    expect(tips[0].textContent).toBe(control.getAttribute('aria-label'));
-    expect(control.getAttribute('aria-describedby')).toBe(tips[0].id);
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
     await act(async () => control.blur());
   }
-  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
 });
 
 it('groups plugins, settings and updates in order at the bottom of the rail', async () => {

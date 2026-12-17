@@ -266,27 +266,11 @@ function registerCollection() {
   return { api, handle, dispose, notify: () => refresh() };
 }
 
-it('uses the activity title as the tooltip for a plugin rail icon', async () => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    }
-  );
+it('uses the activity title as the HTML title for a plugin rail icon', async () => {
   const { handle } = registerCollection();
   await render(handle.path!);
   const icon = document.querySelector<HTMLElement>('.workspace-rail a[aria-label="Drawing"]')!;
-  expect(icon.hasAttribute('title')).toBe(false);
-  await act(async () => {
-    icon.dispatchEvent(
-      Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' })
-    );
-    // Radix schedules hover opening even when the delay is zero.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Drawing');
+  expect(icon.title).toBe('Drawing');
 });
 
 it('keeps the editor mounted when the shared sidebar resizes or collapses', async () => {
