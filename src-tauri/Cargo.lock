@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "clipo"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "active-win-pos-rs",
  "aes-gcm",

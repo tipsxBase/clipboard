@@ -1,3 +1,17 @@
+# Clipo v0.10.0
+
+## 简体中文
+
+- **设置** 现在有独立页面和可折叠的分类侧栏。切换分类时保留已编辑的内容，有改动时才显示「保存更改」和「取消」。离开前会提醒你处理未保存的偏好和未完成的同步设置。
+- **检查更新** 启动后如果已手动检查，Clipo 会跳过本次启动自动检查，避免下载图标又变回检查状态。悬停只显示提示，确认后才下载。
+- **故障排查** 新增更新和原生提示日志，过滤更新插件的原始响应，保留当前日志及最多两份历史日志。此前报告的 macOS 闪退原因仍在排查。如遇异常退出，请记下时间并查找 `[clipo_update]` 记录。
+
+## English
+
+- **Settings** now has a dedicated page with a collapsible sidebar. Edits persist across categories. Save Changes and Cancel appear when needed. Clipo warns you before leaving with unsaved preferences or unfinished sync setup.
+- **Update checks** now skip the scheduled startup check if you already checked manually. The download button stays available. Hovering shows the tooltip, and downloading requires confirmation.
+- **Diagnostics** now trace update steps and native tooltips without logging raw updater responses. Clipo keeps the current log and up to two previous logs. The cause of the reported macOS crash is still under investigation. If the app quits unexpectedly, note the time and look for `[clipo_update]` entries.
+
 # Clipo v0.9.0
 
 ## 简体中文
