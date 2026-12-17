@@ -1,3 +1,15 @@
+# Clipo v0.10.1
+
+## 简体中文
+
+- 左侧图标栏恢复使用 HTML `title` 显示名称，提示的位置和延迟由系统决定。插件更新数量、下载进度圆环和错误反馈均保留。
+- 针对 macOS 上反复移入移出图标时报告的闪退，已移除图标栏的自定义原生提示。闪退根因尚未完全确认。若旧版在更新时退出，可从本页下载安装包，退出 Clipo 后覆盖安装。
+
+## English
+
+- The left navigation rail now uses HTML `title` text. The system controls when and where it appears. Plugin update counts, download progress rings and error messages remain available.
+- We removed custom native tooltips from the rail following reports of macOS crashes when moving the pointer across icons. The root cause is still unconfirmed. If an earlier version quits during an update, download the installer from this page, quit Clipo and install over the existing app.
+
 # Clipo v0.10.0
 
 ## 简体中文
