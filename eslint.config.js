@@ -99,8 +99,18 @@ export default tseslint.config(
       'no-var': 'error',
     },
   },
+  // The host evaluates the final expression of these exact, digest-bound scripts.
+  {
+    files: ['src-tauri/src/plugins/{daily,json-format,selection}.js'],
+    rules: { '@typescript-eslint/no-unused-expressions': 'off' },
+  },
+  {
+    files: ['src-tauri/src/plugins/json-format.js'],
+    rules: { 'no-useless-escape': 'off' },
+  },
   {
     ignores: [
+      '.understand-anything/',
       'dist',
       'node_modules',
       'src-tauri/target',

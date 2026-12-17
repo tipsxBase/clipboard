@@ -106,7 +106,7 @@ export async function downloadAndStage(asset, destination, download = fetch) {
   const temp = await mkdtemp(join(destination, '.opencode-download-'));
   const archive = join(temp, 'archive');
   try {
-    const response = await download(asset.url, { signal: AbortSignal.timeout(300_000) });
+    const response = await download(asset.url, { signal: globalThis.AbortSignal.timeout(300_000) });
     if (!response.ok || !response.body) {
       throw new Error(`OpenCode download failed (HTTP ${response.status})`);
     }

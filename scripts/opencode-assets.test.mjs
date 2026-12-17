@@ -87,11 +87,11 @@ test('downloads to temporary storage and stages only bytes matching the pinned d
   const destination = join(dir, 'bundle');
   const result = await downloadAndStage(asset, destination, async (url) => {
     assert.equal(url, asset.url);
-    return new Response(bytes);
+    return new globalThis.Response(bytes);
   });
   assert.equal(await readFile(result, 'utf8'), 'sample sidecar');
   await assert.rejects(
-    downloadAndStage(asset, destination, async () => new Response('unverified')),
+    downloadAndStage(asset, destination, async () => new globalThis.Response('unverified')),
     /SHA-256 mismatch/
   );
   assert.equal(await readFile(result, 'utf8'), 'sample sidecar');

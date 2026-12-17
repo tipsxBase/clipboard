@@ -28,7 +28,9 @@ if (!verified) {
         directory
       );
     } catch (secondary) {
-      throw new AggregateError([primary, secondary], 'Unable to stage the verified OpenCode CLI');
+      throw new AggregateError([primary, secondary], 'Unable to stage the verified OpenCode CLI', {
+        cause: secondary,
+      });
     }
   }
   await writeFile(stamp, asset.sha256);
