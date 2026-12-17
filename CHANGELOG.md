@@ -1,3 +1,17 @@
+# Clipo v0.10.2
+
+## 简体中文
+
+- 富文本编辑器支持更长的 Markdown 文章、独立 HTML 锚点和粗体中的行内代码。超长文章优先打开源码，仍可手动切换到富文本。
+- 在富文本和 MilkO 中，单击文内链接可跳到对应章节。悬停可查看网址，编辑时按住 ⌘ 或 Ctrl 单击可用默认浏览器打开网页，只读时直接单击即可。
+- MilkO 代码块的行号和高亮随主题切换。目录按钮与标题对齐，滚动长文时工具栏保持可见。
+
+## English
+
+- Rich Editor now supports longer Markdown notes, standalone HTML anchors and inline code inside bold text. Very large notes open in Source first and can still switch to Rich Editor.
+- In Rich Editor and MilkO, click an internal link to jump to a section. Hover to preview a web address. Cmd-click or Ctrl-click to open it in your default browser while editing, or click once in read-only mode.
+- MilkO code block line numbers and highlighting now follow the theme. The outline button aligns with the title, and the toolbar stays visible as you scroll.
+
 # Clipo v0.10.1
 
 ## 简体中文
