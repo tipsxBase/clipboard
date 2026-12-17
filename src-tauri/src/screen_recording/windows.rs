@@ -1,4 +1,6 @@
-use super::{CaptureRegion, RecordingAction, RecordingUpdate};
+use super::{CaptureRegion, RecordingAction, RecordingAudio, RecordingUpdate};
+#[path = "windows_audio.rs"]
+mod audio;
 use screenshots::Screen;
 use std::{
     ffi::{c_void, CStr},
@@ -398,7 +400,8 @@ fn start_writer(
     media: &MediaFoundation,
     path: &Path,
     crop: &Crop,
-) -> windows::core::Result<(IMFSinkWriter, u32)> {
+    has_audio: bool,
+) -> windows::core::Result<(IMFSinkWriter, u32, Option<u32>)> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let output = video_type(media, crop, &MFVideoFormat_H264)?;
     let input = video_type(media, crop, &MFVideoFormat_NV12)?;
@@ -416,8 +419,11 @@ fn start_writer(
         .from_abi(raw_writer)?;
         let stream = writer.AddStream(&output)?;
         writer.SetInputMediaType(stream, &input, None)?;
+        let audio_stream = has_audio
+            .then(|| audio::add_stream(media, &writer))
+            .transpose()?;
         writer.BeginWriting()?;
-        Ok((writer, stream))
+        Ok((writer, stream, audio_stream))
     }
 }
 
@@ -520,6 +526,7 @@ impl Drop for CaptureSource {
 
 pub(super) fn record(
     region: CaptureRegion,
+    audio: RecordingAudio,
     path: &Path,
     actions: Receiver<RecordingAction>,
     mut wait_to_start: impl FnMut() -> Option<CaptureRegion>,
@@ -561,15 +568,21 @@ pub(super) fn record(
         .map_err(|error| format!("Could not monitor the Windows recording source: {error}"))?;
 
     let recording = (|| {
-        let (writer, stream) = start_writer(&media, path, &crop).map_err(|error| {
-            format!(
-                "Could not start the Windows MP4 encoder at {}×{}: {error}",
-                crop.width, crop.height
-            )
-        })?;
+        let audio_capture = audio::RecordingAudioCapture::prepare(audio)?;
+        let (writer, stream, audio_stream) =
+            start_writer(&media, path, &crop, audio_capture.is_some()).map_err(|error| {
+                format!(
+                    "Could not start the Windows MP4 encoder at {}×{}: {error}",
+                    crop.width, crop.height
+                )
+            })?;
+        let mut recorded_audio = audio_capture.zip(audio_stream);
         let initial_source = CaptureSource::prepare(&graphics_device, &item, size)?;
         if wait_to_start().is_none() {
             return Ok(());
+        }
+        if let Some((audio_capture, _)) = &mut recorded_audio {
+            audio_capture.start()?;
         }
         initial_source.start()?;
         let mut source = Some(initial_source);
@@ -603,8 +616,14 @@ pub(super) fn record(
                             };
                             let end = timeline.end_segment(now, last_time + minimum);
                             write_sample(&writer, stream, &last, last_time, end - last_time)?;
+                            if let Some((audio_capture, audio_stream)) = &mut recorded_audio {
+                                audio_capture.flush(&media, &writer, *audio_stream, end, true)?;
+                            }
                         }
                         if !stopping {
+                            if let Some((audio_capture, _)) = &mut recorded_audio {
+                                audio_capture.pause()?;
+                            }
                             update(RecordingUpdate::Paused);
                         }
                     }
@@ -621,6 +640,9 @@ pub(super) fn record(
                         }
                         // A new pool ensures only frames captured after Resume reach the encoder.
                         let resumed_source = CaptureSource::prepare(&graphics_device, &item, size)?;
+                        if let Some((audio_capture, _)) = &mut recorded_audio {
+                            audio_capture.start()?;
+                        }
                         resumed_source.start()?;
                         source = Some(resumed_source);
                         capture_start = Instant::now();
@@ -638,6 +660,17 @@ pub(super) fn record(
             }
             if pending.is_none() && now.duration_since(capture_start) > FIRST_FRAME_TIMEOUT {
                 return Err("Windows screen capture did not produce its first frame".to_string());
+            }
+            if let (Some((audio_capture, audio_stream)), Some(segment_start)) =
+                (&mut recorded_audio, timeline.segment_start)
+            {
+                audio_capture.flush(
+                    &media,
+                    &writer,
+                    *audio_stream,
+                    timeline.completed + now.duration_since(segment_start),
+                    false,
+                )?;
             }
             if now < next_capture {
                 continue;
@@ -657,8 +690,16 @@ pub(super) fn record(
             let sample = crop
                 .sample(&media, &frame, &context, &staging)
                 .map_err(|error| format!("Could not read the Windows recording crop: {error}"))?;
-            let _ = frame.Close();
             let timestamp = timeline.frame_time(now);
+            if let Some((audio_capture, _)) = &mut recorded_audio {
+                if notification.is_some() {
+                    let video_tick = frame.SystemRelativeTime().map_err(|error| {
+                        format!("Could not align Windows recording audio to the video: {error}")
+                    })?;
+                    audio_capture.anchor_to_video(video_tick.Duration, timestamp);
+                }
+            }
+            let _ = frame.Close();
             if let Some((previous, previous_time)) = pending.replace((sample, timestamp)) {
                 write_sample(
                     &writer,
@@ -677,6 +718,7 @@ pub(super) fn record(
         if !has_frames {
             return Err("Windows screen recording stopped before capturing a frame".to_string());
         }
+        drop(recorded_audio);
         unsafe { writer.Finalize() }
             .map_err(|error| format!("Could not finalize the Windows MP4: {error}"))
     })();

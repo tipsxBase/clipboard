@@ -15,6 +15,8 @@
     <!-- Screen Recording Permission -->
     <key>NSScreenCaptureDescription</key>
     <string>此应用需要屏幕录制权限来捕获截图。This app needs screen recording permission to capture screenshots.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>启用麦克风收音时，Clipo 将麦克风声音录入视频。Clipo uses the microphone when you enable microphone audio in a screen recording.</string>
     
     <!-- Accessibility Permission (for clipboard management) -->
     <key>NSAppleEventsUsageDescription</key>

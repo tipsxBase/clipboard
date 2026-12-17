@@ -22,7 +22,7 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 
-use super::{CaptureRegion, RecordingAction, RecordingUpdate};
+use super::{CaptureRegion, RecordingAction, RecordingAudio, RecordingUpdate};
 
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -47,10 +47,18 @@ impl CMTime {
     };
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct CMTimeRange {
     start: CMTime,
     duration: CMTime,
+}
+
+#[link(name = "CoreMedia", kind = "framework")]
+extern "C" {
+    fn CMTimeAdd(left: CMTime, right: CMTime) -> CMTime;
+    fn CMTimeSubtract(left: CMTime, right: CMTime) -> CMTime;
+    fn CMTimeRangeGetIntersection(left: CMTimeRange, right: CMTimeRange) -> CMTimeRange;
 }
 
 // CoreMedia/CMTimeRange.h declares an anonymous C struct containing two CMTimes.
@@ -153,6 +161,7 @@ pub(super) fn available() -> bool {
 
 pub(super) fn record(
     region: CaptureRegion,
+    audio: RecordingAudio,
     path: &Path,
     actions: Receiver<RecordingAction>,
     wait_to_start: impl FnMut() -> Option<CaptureRegion>,
@@ -161,7 +170,7 @@ pub(super) fn record(
     if !available() {
         return Err("Screen recording requires macOS 15 or later.".into());
     }
-    autoreleasepool(|_| record_in_pool(region, path, actions, wait_to_start, update))
+    autoreleasepool(|_| record_in_pool(region, audio, path, actions, wait_to_start, update))
 }
 
 // SCShareableContent is a read-only snapshot. Only move its retained ownership from
@@ -226,7 +235,10 @@ fn source_rect(region: &CaptureRegion) -> NSRect {
     )
 }
 
-fn stream_configuration(region: &CaptureRegion) -> Result<Retained<AnyObject>, String> {
+fn stream_configuration(
+    region: &CaptureRegion,
+    audio: RecordingAudio,
+) -> Result<Retained<AnyObject>, String> {
     let class = screen_capture_class(c"SCStreamConfiguration")?;
     unsafe {
         let configuration: Retained<AnyObject> = msg_send![class, new];
@@ -239,20 +251,21 @@ fn stream_configuration(region: &CaptureRegion) -> Result<Retained<AnyObject>, S
             flags: 1, // kCMTimeFlags_Valid
             epoch: 0,
         }];
-        let _: () = msg_send![&*configuration, setCapturesAudio: false];
-        let _: () = msg_send![&*configuration, setCaptureMicrophone: false];
+        let _: () = msg_send![&*configuration, setCapturesAudio: audio.system];
+        let _: () = msg_send![&*configuration, setCaptureMicrophone: audio.microphone];
         Ok(configuration)
     }
 }
 
 fn record_in_pool(
     region: CaptureRegion,
+    audio: RecordingAudio,
     path: &Path,
     actions: Receiver<RecordingAction>,
     mut wait_to_start: impl FnMut() -> Option<CaptureRegion>,
     update: impl Fn(RecordingUpdate),
 ) -> Result<(), String> {
-    let configuration = stream_configuration(&region);
+    let configuration = stream_configuration(&region, audio);
     let prepared_filter = if region.control_window_id.is_some() {
         let ShareableContent(content) = shareable_content(true)?;
         content_filter(&region, &content)?
@@ -601,9 +614,50 @@ fn av_constant(handle: *mut libc::c_void, name: &CStr) -> Result<&'static NSStri
     .ok_or_else(|| format!("AVFoundation could not load {}.", name.to_string_lossy()))
 }
 
+pub(super) async fn authorize_microphone() -> Result<(), String> {
+    let pending = autoreleasepool(|_| {
+        let media = av_constant(av_foundation_handle()?, c"AVMediaTypeAudio")?;
+        let device = AnyClass::get(c"AVCaptureDevice").ok_or("Could not access the microphone.")?;
+        let input: Option<Retained<AnyObject>> =
+            unsafe { msg_send![device, defaultDeviceWithMediaType: media] };
+        if input.is_none() {
+            return Err("There is no default microphone available.".into());
+        }
+        let authorization: isize =
+            unsafe { msg_send![device, authorizationStatusForMediaType: media] };
+        match authorization {
+            3 => Ok(None), // AVAuthorizationStatusAuthorized
+            0 => { // AVAuthorizationStatusNotDetermined
+                let (reply, pending) = mpsc::channel();
+                let completion = RcBlock::new(move |granted: objc2::runtime::Bool| {
+                    let _ = reply.send(granted.as_bool());
+                });
+                unsafe {
+                    let _: () = msg_send![device, requestAccessForMediaType: media, completionHandler: &*completion];
+                }
+                Ok(Some(pending))
+            }
+            _ => Err("Microphone access is denied. Allow Clipo in System Settings → Privacy & Security → Microphone.".to_string()),
+        }
+    })?;
+    if let Some(pending) = pending {
+        let granted = tauri::async_runtime::spawn_blocking(move || {
+            pending.recv_timeout(Duration::from_secs(60))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|_| "Timed out waiting for microphone permission.".to_string())?;
+        if !granted {
+            return Err("Microphone access is denied. Allow Clipo in System Settings → Privacy & Security → Microphone.".into());
+        }
+    }
+    Ok(())
+}
+
 fn concatenate_segments(segments: &[PathBuf], path: &Path) -> Result<(), String> {
     let av = av_foundation_handle()?;
     let video = av_constant(av, c"AVMediaTypeVideo")?;
+    let audio = av_constant(av, c"AVMediaTypeAudio")?;
     let preset = av_constant(av, c"AVAssetExportPresetPassthrough")?;
     let mp4 = av_constant(av, c"AVFileTypeMPEG4")?;
     let precise_timing = av_constant(av, c"AVURLAssetPreferPreciseDurationAndTimingKey")?;
@@ -618,8 +672,7 @@ fn concatenate_segments(segments: &[PathBuf], path: &Path) -> Result<(), String>
     let precise = NSNumber::new_bool(true);
     let options = NSDictionary::from_slices(&[precise_timing], &[&*precise]);
 
-    // Compose only the video tracks. Each track starts at the end of the preceding
-    // one, so the finalized timeline contains no gap representing paused time.
+    // Advance by video duration so audio priming or trailing samples cannot add paused time.
     unsafe {
         let composition: Retained<AnyObject> = msg_send![composition_class, composition];
         let track: Option<Retained<AnyObject>> = msg_send![
@@ -627,6 +680,7 @@ fn concatenate_segments(segments: &[PathBuf], path: &Path) -> Result<(), String>
         ];
         let track =
             track.ok_or_else(|| "Could not create a composition video track.".to_string())?;
+        let mut audio_tracks = Vec::new();
         let mut at_time = CMTime::ZERO;
         for segment in segments {
             let url = NSURL::from_file_path(segment)
@@ -658,7 +712,40 @@ fn concatenate_segments(segments: &[PathBuf], path: &Path) -> Result<(), String>
                     error.as_ref(),
                 ));
             }
-            at_time = msg_send![&*composition, duration];
+            let segment_audio: Retained<NSArray<AnyObject>> =
+                msg_send![&*asset, tracksWithMediaType: audio];
+            for (index, audio_source) in segment_audio.iter().enumerate() {
+                load_asset_property(&audio_source, "timeRange")?;
+                let audio_range: CMTimeRange = msg_send![&*audio_source, timeRange];
+                let clipped = CMTimeRangeGetIntersection(range, audio_range);
+                if clipped.duration.value <= 0 || clipped.duration.timescale <= 0 {
+                    continue;
+                }
+                while audio_tracks.len() <= index {
+                    let destination: Option<Retained<AnyObject>> = msg_send![
+                        &*composition, addMutableTrackWithMediaType: audio, preferredTrackID: 0_i32
+                    ];
+                    audio_tracks
+                        .push(destination.ok_or("Could not create a composition audio track.")?);
+                }
+                let destination = &audio_tracks[index];
+                let audio_start = CMTimeAdd(at_time, CMTimeSubtract(clipped.start, range.start));
+                let mut error = std::ptr::null_mut::<NSError>();
+                let inserted: bool = msg_send![
+                    &**destination,
+                    insertTimeRange: clipped,
+                    ofTrack: &*audio_source,
+                    atTime: audio_start,
+                    error: &mut error as *mut *mut NSError
+                ];
+                if !inserted {
+                    return Err(av_error(
+                        "Could not join a recording audio track",
+                        error.as_ref(),
+                    ));
+                }
+            }
+            at_time = CMTimeAdd(at_time, range.duration);
         }
         let exporter: Option<Retained<AnyObject>> = msg_send![
             export_class, exportSessionWithAsset: &*composition, presetName: preset
@@ -775,6 +862,7 @@ mod tests {
         let (_stop_signal, stop) = mpsc::channel();
         let error = record_in_pool(
             retina_region(),
+            RecordingAudio::default(),
             Path::new("capture.mp4"),
             stop,
             || Some(retina_region()),
@@ -820,7 +908,7 @@ mod tests {
         assert_eq!((rect.size.width, rect.size.height), (320.0, 240.0));
 
         if available() {
-            let configuration = stream_configuration(&region).unwrap();
+            let configuration = stream_configuration(&region, RecordingAudio::default()).unwrap();
             unsafe {
                 let native_rect: NSRect = msg_send![&*configuration, sourceRect];
                 let width: usize = msg_send![&*configuration, width];
@@ -830,6 +918,22 @@ mod tests {
                 assert_eq!(native_rect, rect);
                 assert_eq!((width, height), (640, 480));
                 assert!(!audio && !microphone);
+            }
+        }
+    }
+
+    #[test]
+    fn stream_configures_microphone_and_system_audio_independently() {
+        if !available() {
+            return;
+        }
+        for microphone in [false, true] {
+            for system in [false, true] {
+                let audio = RecordingAudio { microphone, system };
+                let config = stream_configuration(&retina_region(), audio).unwrap();
+                let actual_mic: bool = unsafe { msg_send![&*config, captureMicrophone] };
+                let actual_system: bool = unsafe { msg_send![&*config, capturesAudio] };
+                assert_eq!((actual_mic, actual_system), (microphone, system));
             }
         }
     }

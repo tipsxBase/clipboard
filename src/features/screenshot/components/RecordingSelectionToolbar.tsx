@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react';
-import { X } from 'lucide-react';
+import { Mic, Volume2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SelectionRect } from '@/lib/screenshot/types';
 
@@ -10,6 +10,8 @@ const aspectRatios = [
   { label: '9:16', ratio: 9 / 16 },
 ];
 
+export type RecordingAudio = { microphone: boolean; system: boolean };
+
 interface Props {
   selection: SelectionRect;
   viewport: { w: number; h: number };
@@ -17,6 +19,8 @@ interface Props {
   busy: boolean;
   spansDisplays: boolean;
   canStart: boolean;
+  audio: RecordingAudio;
+  onToggleAudio: (source: keyof RecordingAudio) => void;
   onResize: (width: number, height: number) => void;
   onStart: () => void;
   onCancel: () => void;
@@ -29,6 +33,8 @@ export function RecordingSelectionToolbar({
   busy,
   spansDisplays,
   canStart,
+  audio,
+  onToggleAudio,
   onResize,
   onStart,
   onCancel,
@@ -149,6 +155,32 @@ export function RecordingSelectionToolbar({
       >
         <X aria-hidden="true" size={16} />
       </button>
+      {!spansDisplays && (
+        <div
+          role="group"
+          aria-label={t('screenshot.recordingAudio')}
+          className="flex basis-full flex-wrap gap-2"
+        >
+          {(
+            [
+              ['microphone', 'screenshot.recordingMicrophone', Mic],
+              ['system', 'screenshot.recordingSystemAudio', Volume2],
+            ] as const
+          ).map(([source, label, Icon]) => (
+            <button
+              key={source}
+              type="button"
+              aria-pressed={audio[source]}
+              disabled={busy}
+              onClick={() => onToggleAudio(source)}
+              className={`flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 focus-visible:outline-2 focus-visible:outline-blue-400 disabled:opacity-50 ${audio[source] ? 'bg-white text-neutral-950' : 'bg-neutral-800 text-white hover:bg-neutral-700'}`}
+            >
+              <Icon aria-hidden size={14} />
+              {t(label)}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -45,7 +45,10 @@ import { Toolbar } from '../components/Toolbar';
 import { Magnifier } from '../components/Magnifier';
 import { SizeInfo } from '../components/SizeInfo';
 import { RecordingCountdown } from '../components/RecordingCountdown';
-import { RecordingSelectionToolbar } from '../components/RecordingSelectionToolbar';
+import {
+  RecordingSelectionToolbar,
+  type RecordingAudio,
+} from '../components/RecordingSelectionToolbar';
 import { TextInputOverlay } from '../components/TextInputOverlay';
 
 // 光标样式映射
@@ -418,6 +421,10 @@ function ScreenshotCaptureSession() {
   const compositeRef = useRef<{ canvas: HTMLCanvasElement; preview: SelectionRect } | null>(null);
   const [mode, setMode] = React.useState<CaptureMode>('capture');
   const [recordingAvailable, setRecordingAvailable] = React.useState(false);
+  const [recordingAudio, setRecordingAudio] = React.useState<RecordingAudio>({
+    microphone: false,
+    system: false,
+  });
   const [recordingCountdown, setRecordingCountdown] = React.useState(false);
   const recordingPreparationRef = useRef<Promise<string> | null>(null);
   const recordingCleanupRef = useRef<Promise<void>>(Promise.resolve());
@@ -1352,6 +1359,7 @@ function ScreenshotCaptureSession() {
           setCurrentCapture(capture);
           if (loadedCapturePathRef.current === capture.path) return;
           loadedCapturePathRef.current = capture.path;
+          setRecordingAudio({ microphone: false, system: false });
           try {
             await loadCapture(capture, () => !disposed);
             if (disposed) return;
@@ -1874,6 +1882,7 @@ function ScreenshotCaptureSession() {
     const preparation = recordingCleanupRef.current.then(() =>
       invoke<string>('prepare_screen_recording', {
         screenId: currentCapture.id,
+        ...(recordingAudio.microphone || recordingAudio.system ? { audio: recordingAudio } : {}),
         region: {
           x: region.x - currentCapture.x,
           y: region.y - currentCapture.y,
@@ -1894,7 +1903,7 @@ function ScreenshotCaptureSession() {
         message: error instanceof Error ? error.message : String(error),
       });
     });
-  }, [currentCapture, recordingAvailable, scaleFactor.x, scaleFactor.y]);
+  }, [currentCapture, recordingAudio, recordingAvailable, scaleFactor.x, scaleFactor.y]);
 
   const discardRecordingPreparation = useCallback(() => {
     const preparation = recordingPreparationRef.current;
@@ -2222,7 +2231,7 @@ function ScreenshotCaptureSession() {
     selection &&
     (() => {
       const width = Math.min(396, window.innerWidth);
-      const height = window.innerWidth < 320 ? 72 : 36;
+      const height = (window.innerWidth < 320 ? 72 : 36) + (spansDisplays ? 0 : 36);
       const bottom = selection.y + selection.h;
       const top = bottom + 3 + height <= window.innerHeight ? bottom + 3 : selection.y - 3 - height;
       return {
@@ -2332,6 +2341,10 @@ function ScreenshotCaptureSession() {
             busy={isBusy || recordingCountdown}
             spansDisplays={spansDisplays}
             canStart={selection.w * scaleFactor.x >= 32 && selection.h * scaleFactor.y >= 32}
+            audio={recordingAudio}
+            onToggleAudio={(source) =>
+              setRecordingAudio((previous) => ({ ...previous, [source]: !previous[source] }))
+            }
             onResize={resizeRecordingSelection}
             onStart={handleStartRecording}
             onCancel={handleCancel}

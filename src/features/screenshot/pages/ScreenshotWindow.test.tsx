@@ -738,6 +738,39 @@ it('does not expose recording controls on an unsupported platform', async () => 
   expect(host.textContent).not.toContain('screenshot.recordingMode');
 });
 
+it.each([
+  { microphone: true, system: false },
+  { microphone: false, system: true },
+  { microphone: true, system: true },
+])('lets the user choose each audio source before the countdown: %j', async (audio) => {
+  recordingAvailable = true;
+  const native = vi.mocked(invoke);
+  await showCapture();
+  const button = (name: string) =>
+    [...host.querySelectorAll('button')].find((item) => item.textContent === name);
+  await act(async () => button('screenshot.recordingMode')?.click());
+  await act(async () => {
+    pointer('pointerdown', 120, 110);
+    pointer('pointermove', 420, 300);
+    pointer('pointerup', 420, 300);
+  });
+  const microphone = button('screenshot.recordingMicrophone');
+  const system = button('screenshot.recordingSystemAudio');
+  expect(microphone?.getAttribute('aria-pressed')).toBe('false');
+  expect(system?.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => {
+    if (audio.microphone) microphone?.click();
+    if (audio.system) system?.click();
+  });
+  await act(async () => button('screenshot.startRecording')?.click());
+  expect(native).toHaveBeenCalledWith('prepare_screen_recording', {
+    screenId: 1,
+    region: { x: 120, y: 110, width: 300, height: 190 },
+    audio,
+  });
+  expect(native).not.toHaveBeenCalledWith('start_screen_recording', expect.anything());
+});
+
 it('sizes a recording region using a preset and direct dimension input', async () => {
   recordingAvailable = true;
   await showCapture();

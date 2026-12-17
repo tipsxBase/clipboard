@@ -117,7 +117,7 @@ use crate::{
     scroll_controls::{self, Bounds, SelectionDecorations},
     state::AppState,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
@@ -125,6 +125,9 @@ use std::{
 };
 use tauri::{Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder};
 
+#[cfg(any(test, target_os = "windows"))]
+#[path = "screen_recording/audio_timeline.rs"]
+mod audio_timeline;
 #[cfg(target_os = "macos")]
 #[path = "screen_recording/macos.rs"]
 mod platform;
@@ -141,6 +144,7 @@ mod platform {
 
     pub(super) fn record(
         _: CaptureRegion,
+        _: RecordingAudio,
         _: &Path,
         _: mpsc::Receiver<RecordingAction>,
         _: impl FnMut() -> Option<CaptureRegion>,
@@ -154,6 +158,13 @@ const CONTROLS_LABEL: &str = "screenshot-recording-controls";
 const PREVIEW_LABEL: &str = "screenshot-recording-preview";
 const CONTROLS_WIDTH: f64 = 282.0;
 const CONTROLS_HEIGHT: f64 = 64.0;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct RecordingAudio {
+    microphone: bool,
+    system: bool,
+}
 
 #[derive(Clone, Copy)]
 struct CaptureRegion {
@@ -351,6 +362,7 @@ pub(crate) async fn prepare_screen_recording(
     state: State<'_, AppState>,
     screen_id: u32,
     region: RecordingSelection,
+    audio: Option<RecordingAudio>,
 ) -> Result<String, String> {
     if !window.label().starts_with("screenshot_") || !platform::available() {
         return Err("Screen recording is unavailable".into());
@@ -395,12 +407,18 @@ pub(crate) async fn prepare_screen_recording(
         (display, crop)
     };
 
+    let audio = audio.unwrap_or_default();
     let prepared = async {
+        #[cfg(target_os = "macos")]
+        if audio.microphone {
+            platform::authorize_microphone().await?;
+        }
         let prepared = prepare_recording(&app, &display, crop, start, started_rx, |crop| {
             spawn_recording_worker(
                 app.clone(),
                 session.clone(),
                 crop,
+                audio,
                 action_rx,
                 start_rx,
                 started_tx,
@@ -437,6 +455,7 @@ fn spawn_recording_worker(
     app: tauri::AppHandle,
     session: Arc<Session>,
     crop: CaptureRegion,
+    audio: RecordingAudio,
     action_rx: mpsc::Receiver<RecordingAction>,
     start_rx: mpsc::Receiver<ActivatedRecording>,
     started: tokio::sync::oneshot::Sender<Result<(), String>>,
@@ -457,16 +476,23 @@ fn spawn_recording_worker(
         };
         let path = session.path();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            platform::record(crop, &path, action_rx, &mut wait_to_start, |update| {
-                if let Ok(mut phase) = session.phase.lock() {
-                    apply_recording_update(&mut phase, update);
-                }
-                if matches!(update, RecordingUpdate::Started) {
-                    if let Some(started) = started.take() {
-                        let _ = started.send(Ok(()));
+            platform::record(
+                crop,
+                audio,
+                &path,
+                action_rx,
+                &mut wait_to_start,
+                |update| {
+                    if let Ok(mut phase) = session.phase.lock() {
+                        apply_recording_update(&mut phase, update);
                     }
-                }
-            })
+                    if matches!(update, RecordingUpdate::Started) {
+                        if let Some(started) = started.take() {
+                            let _ = started.send(Ok(()));
+                        }
+                    }
+                },
+            )
         }))
         .unwrap_or_else(|_| Err("The native recorder stopped unexpectedly".into()));
         // Wait for the user's start request before reporting preflight failures.
