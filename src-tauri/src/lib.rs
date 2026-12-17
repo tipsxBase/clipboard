@@ -122,7 +122,13 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(AUTOSTART_ARGS.to_vec()),
         ))
-        .plugin(tauri_plugin_log::Builder::new().build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
+                // The updater dumps release payloads, signatures and URLs. Use our safe events.
+                .filter(|meta| !meta.target().starts_with("tauri_plugin_updater::"))
+                .build(),
+        )
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             {
@@ -268,6 +274,7 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
+                        updates::record(format_args!("tray.quit"));
                         app.exit(0);
                     }
                     "show" => show_main_window(app),
@@ -295,7 +302,7 @@ pub fn run() {
                         show_main_window(app);
                         let handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            updates::check(&handle, true).await;
+                            updates::check_from_tray(&handle).await;
                         });
                     }
                     _ => {}
@@ -478,6 +485,7 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 match window.label() {
                     "main" => {
+                        updates::record(format_args!("main.close_requested"));
                         api.prevent_close();
                         window.state::<plugins::PluginHost>().cancel(None);
                         window.state::<plugins::workspace::WorkspaceHost>().cancel(None);
@@ -533,6 +541,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
+                updates::record(format_args!("app.exit"));
                 _app.state::<opencode_chat::ChatControl>().shutdown();
             }
             #[cfg(target_os = "macos")]

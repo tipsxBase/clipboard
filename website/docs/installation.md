@@ -81,7 +81,7 @@ This means the WebView2 Runtime is not installed on your system. Edge browser an
 
 On macOS and Windows, Clipo can check for new releases that include an update for your platform and prompt you to install it.
 
-The **Check for updates** button is at the bottom left, below **Settings**. You can also click the version number in the menu bar or system tray. A manual check tells you when Clipo is up to date. Automatic checks stay quiet when no update is available.
+The **Check for updates** button is at the bottom left, below **Settings**. You can also click the version number in the menu bar or system tray. A manual check tells you when Clipo is up to date. Checking manually before the startup check runs skips that automatic check. Hovering over **Download update** only shows the version. Automatic checks stay quiet when no update is available.
 
 1. When an update is available, the button changes to **Download update**. Select it, check the version, and confirm the download. Canceling leaves the update available.
 2. Keep using Clipo while the download runs. Hover over the progress ring to see the downloaded size. If the server provides a total, you also see the total and percentage.
@@ -92,3 +92,7 @@ A retry icon indicates a failed step. A failed check can be repeated. A failed d
 Clipo 0.8.0 and earlier use the previous dialog. It may show `0.0 MB` while data is still arriving. The new workflow takes effect after you install a version containing it and restart Clipo.
 
 If the update dialog does not open in Clipo 0.6.1 through 0.6.3, download the installer for your platform from [GitHub Releases](https://github.com/tipsxBase/clipboard/releases), quit Clipo, and install it over the existing app.
+
+### Troubleshooting updates
+
+If Clipo quits during an update, note the time and last action. On macOS, open `~/Library/Logs/com.dmxn.clipo/` in Finder. Look for `[clipo_update]` in `Clipo.log` and up to two previous dated logs. Timestamps use UTC. Match the process ID (`pid`) to follow a single launch. Share only the relevant lines after reviewing them. Other log entries may contain private information.

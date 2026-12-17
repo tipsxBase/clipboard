@@ -155,6 +155,30 @@ it('keeps automatic checks silent and reports no updates for a manual check', as
   expect(updateDialog()).toBeNull();
 });
 
+it('only shows the download hint on hover after a manual check', async () => {
+  stubTooltipObserver();
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  await clickUpdate();
+  await update(1, 'checking');
+  await update(2, 'available');
+  vi.mocked(invoke).mockClear();
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      railUpdate().dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('rail_tooltip', {
+      hint: expect.objectContaining({ text: 'updater.downloadNow', updatePhase: 'available' }),
+    });
+    expect(railUpdate().dataset.updatePhase).toBe('available');
+    expect(updateDialog()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('requires confirmation, keeps the workspace usable, and only installs after explicit consent', async () => {
   await update(1, 'available');
   expect(railUpdate().getAttribute('aria-label')).toBe('updater.downloadNow');
@@ -299,6 +323,7 @@ it.each(['canvas', 'drawio'])(
           expect(invoke).toHaveBeenLastCalledWith('rail_tooltip', {
             hint: {
               text: label,
+              updatePhase: label === 'updater.check' ? 'idle' : undefined,
               right: 42,
               center: 138,
               viewportWidth: window.innerWidth,

@@ -16,6 +16,7 @@ function showNative(trigger: HTMLElement, label: string, fallback: () => void) {
     const shown = await invoke<boolean>('rail_tooltip', {
       hint: {
         text: label,
+        updatePhase: trigger.dataset.updatePhase,
         right: bounds.right,
         center: bounds.top + bounds.height / 2,
         viewportWidth: window.innerWidth,
